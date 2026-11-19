@@ -4,22 +4,22 @@
 ## coalition status at onset, schemes bc / bcd / bcjs / s22 (pooled M0 comes out of every run).
 ## Per scheme: base, aggr, expdef (dispute-onset anchor), expdefentry (event anchor), samp5, lag5, samp10, lag10, decomp10;
 ## bcd / bcjs also dropside hard (disputes 200, 1379) and dropside reviewed (all 13 case-reviewed disputes).
-## Run from the repo root:  bash v2/R/run_fix_sweep.sh <phaseA_positions.rds> <layers_dy.rds> <out_dir> <cores>
+## Run from the repo root:  bash v2/R/run_fix_sweep.sh <phaseA_positions.rds> <layers_dy.rds> <out_dir> <cores> ["<schemes>"]
 ## ============================================================================
 set -euo pipefail
-POS="$1"; LAYERS="$2"; OUT="$3"; CORES="${4:-2}"
+POS="$1"; LAYERS="$2"; OUT="$3"; CORES="${4:-2}"; SCHEMES="${5:-bc bcd bcjs s22}"   # optional 5th arg: subset of schemes, e.g. "bcd bcjs"
 mkdir -p "$OUT/dumps" "$OUT/sweep"
 LOG="$OUT/run.log"
-echo "commit $(git rev-parse HEAD)$(git diff --quiet HEAD -- v2/R || echo '-dirty') | positions $POS | layers $LAYERS | cores $CORES | $(date)" | tee "$LOG"
+echo "commit $(git rev-parse HEAD)$(git diff --quiet HEAD -- v2/R || echo '-dirty') | positions $POS | layers $LAYERS | cores $CORES | $(date)" | tee -a "$LOG"
 
 ## 1. onset dumps (side rule, flags, provenance)
-for T in bc bcd bcjs s22; do
+for T in $SCHEMES; do
   Rscript v2/R/10_clogit_roles.R --comparison=directed --roles=bcj --entry=later --types=$T --rel_scale=year --bilateral=onset --boot=0 --dump_long=TRUE 2>&1 | grep -E "P1-2|check:|dump_long: wrote|Error" | tee -a "$LOG"
   cp v2/output/rel_sweep/long_${T}_bon_relyear_fmid.rds "$OUT/dumps/"
 done
 
 ## 2. variant dumps
-for T in bc bcd bcjs s22; do
+for T in $SCHEMES; do
   B="$OUT/dumps/long_${T}_bon_relyear_fmid.rds"
   Rscript v2/R/24_rel_variants.R "$B" "$OUT/dumps/long_${T}_bon_aggr.rds" --variant=aggr 2>&1 | grep -E "aggr:|dispute start|Error" | tee -a "$LOG"
   Rscript v2/R/24_rel_variants.R "$B" "$OUT/dumps/long_${T}_bon_expdef.rds" --variant=expdef --anchor=onset --layers="$LAYERS" 2>&1 | grep -E "expdef:|Error" | tee -a "$LOG"
@@ -33,7 +33,7 @@ done
 
 ## 3. sweeps
 sw() { Rscript v2/R/22_rel_sweep.R "$1" "$POS" "$OUT/sweep" --bilateral=onset --cores="$CORES" "${@:2}" 2>&1 | grep -E "CENSUS|ERROR|Error|dropped|restricted" | tee -a "$LOG"; }
-for T in bc bcd bcjs s22; do
+for T in $SCHEMES; do
   B="$OUT/dumps/long_${T}_bon_relyear_fmid.rds"
   sw "$B"
   sw "$OUT/dumps/long_${T}_bon_aggr.rds"
