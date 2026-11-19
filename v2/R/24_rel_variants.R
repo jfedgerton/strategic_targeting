@@ -9,8 +9,9 @@
 ##                     with --anchor=onset (default), or before the event with --anchor=entry; initiator excluded; layers
 ##                     panel from 20_build_layers.R) as type-specific terms def_<role>. Ex-ante replacement for the realized-defender
 ##                     coding of s22: do choosers avoid defensible targets, and does the relational effect survive it?
+##   --variant=dropside drops the joiner strata of the side-reviewed disputes (--level=hard: 200, 1379; --level=reviewed: all 13).
 ##   --variant=drop    drops the strata of the listed disputes (--disputes=4137,4283) for leave-disputes-out checks.
-## Usage: Rscript v2/R/24_rel_variants.R <long_dump.rds> <out.rds> --variant=aggr|expdef|drop [--layers=<layers_dy.rds>] [--anchor=onset|entry] [--disputes=...]
+## Usage: Rscript v2/R/24_rel_variants.R <long_dump.rds> <out.rds> --variant=aggr|expdef|drop|dropside [--level=hard|reviewed] [--layers=<layers_dy.rds>] [--anchor=onset|entry] [--disputes=...]
 ## ============================================================================
 suppressMessages({ library(data.table); library(peacesciencer) })
 set.seed(123)
@@ -18,7 +19,7 @@ args <- commandArgs(trailingOnly = TRUE)
 stopifnot(length(args) >= 3)
 IN <- args[1]; OUT <- args[2]
 opt <- function(name, default) { a <- grep(paste0("^--", name, "="), args, value = TRUE); if (length(a)) sub(paste0("^--", name, "="), "", a) else default }
-VAR <- opt("variant", ""); stopifnot(VAR %in% c("aggr", "expdef", "drop"))
+VAR <- opt("variant", ""); stopifnot(VAR %in% c("aggr", "expdef", "drop", "dropside"))
 logf <- function(...) cat(sprintf("[%s] ", format(Sys.time(), "%H:%M:%S")), sprintf(...), "\n", sep = "")
 d <- readRDS(IN); D <- as.data.table(d$D)
 stopifnot(all(c("ev_id", "chosen", "type", "c1", "c2", "yr", "disp") %in% names(D)))
@@ -108,6 +109,16 @@ if (VAR == "drop") {
   D <- D[!hit]
   logf("drop: removed disputes %s (%d strata; %d of them only through a secondary source dispute)", paste(dd, collapse = ","), s0 - uniqueN(D$ev_id), n_sec)
   d$types <- paste0(d$types, "_drop", paste(dd, collapse = "-"))   # review P3-11: tag names the disputes
+}
+
+if (VAR == "dropside") {
+  ## PI 2026-11-19 sensitivity: drop the joiner events whose initiating side needed case review (side_case from 10_clogit_roles.R).
+  ## --level=hard drops disputes 200 and 1379 (joiner events); --level=reviewed drops all 13 reviewed disputes (joiner events).
+  LEV <- opt("level", "hard"); stopifnot(LEV %in% c("hard", "reviewed"), "side_case" %in% names(D))
+  drop_ev <- unique(D[chosen == 1L & side_case %in% (if (LEV == "hard") "hard" else c("hard", "reviewed")), ev_id])
+  D <- D[!(ev_id %in% drop_ev)]
+  logf("dropside (%s): removed %d joiner strata; types left %s", LEV, length(drop_ev), paste(tabulate(D[chosen == 1L, type] + 1L, length(d$roles)), collapse = "/"))
+  d$types <- paste0(d$types, "_dropside", LEV)
 }
 
 stopifnot(all(D[, sum(chosen), by = ev_id]$V1 == 1L))

@@ -267,18 +267,50 @@ if (TYPES == "bcj") {
 } else if (TYPES %in% c("bcd", "bcjs")) {
   ## GPT full audit 2026-11-19 P1-2: COW-MID Side A is the side of the FIRST codable action, not the aggressor, and the war-direction rule
   ## (helpers_data.R, direction for war-level disputes) can make the coded initiator a Side-B state (dispute 258: Germany -> Poland). A joiner is
-  ## on the INITIATING side when its initial COW side equals the side of the dispute's coded originator-initiators: the COW side (sidea1, raw,
-  ## post-flip) of the non-escalation events in events.rds with orig1 == 1 and orig2 == 1 (originator against originator) in that dispute.
-  ## Unresolved disputes (no such event, or such events from both sides) fall back to the Side-A rule and are flagged (side_unresolved) so a
-  ## sensitivity can drop them. Names kept for downstream scripts: bcd chooser = originators + INITIATING-side joiners, defender = TARGET-side
+  ## on the INITIATING side when its initial COW side equals the dispute's initiating side (rules 1-2 below). Names kept for downstream scripts: bcd chooser = originators + INITIATING-side joiners, defender = TARGET-side
   ## joiners; bcjs joinA = initiating-side joiners, joinB = target-side joiners (no longer literal COW sides).
   stopifnot(exists("prow"), !ENTRY_MOD)
   j_side <- P$side_entry[prow]; stopifnot(!anyNA(j_side[ev$grp == 2L]), all(j_side[ev$grp == 2L] %in% 0:1))
-  oo <- ev_rds[!ev_rds$escalation & ev_rds$orig1 == 1L & ev_rds$orig2 == 1L, c("dispnum", "sidea1")]
-  isd <- tapply(oo$sidea1, oo$dispnum, function(s) if (length(unique(s)) == 1L) as.integer(s[1]) else NA_integer_)
-  init_side <- unname(isd[as.character(k_all$dispnum)])                                     # NA = no originator-originator event or both sides
-  side_unresolved <- ev$grp == 2L & is.na(init_side)
-  init_side_used <- ifelse(is.na(init_side), 1L, init_side)                                  # unresolved -> Side-A rule (flagged)
+  ## Initiating side of each dispute (PI 2026-11-19, after case review of the 13 unresolved disputes):
+  ##  rule 1: the COW side (sidea1, post-flip) of the non-escalation events in events.rds whose initiator AND target are DISPUTE-LEVEL
+  ##          originators (participants_timing orig == 1); the pair-level orig1/orig2 flags are not used (they mark some joiners, e.g. France 1860).
+  ##  rule 2: where rule 1 has no event or both sides, the project's direction rule: for a dispute linked to a COW inter-state war, the MID
+  ##          side of the participants on the war's INITIATING side (cow_war_inter initiator flags); otherwise COW Side A.
+  ## Case review (13 disputes, see the results ledger 2026-11-19): 112, 362, 1035, 1293, 1363, 3098 by rule 1; 200, 611, 1046, 3826 by the war
+  ## rule; 1379, 2150, 3131 by Side A. Hard cases flagged for the sensitivity check (side_case = "hard"): 200 (Suez 1956, COW puts the US on
+  ## Israel's side) and 1379 (Korean DMZ, the USSR on the US / South Korea side in 1969; North Korea arguably initiated).
+  po <- unique(P[, c("dispnum", "ccode", "orig")])
+  oe <- ev_rds[!ev_rds$escalation, c("dispnum", "initiator", "target", "sidea1", "war_link")]
+  oe$pi <- po$orig[match(paste(oe$dispnum, oe$initiator), paste(po$dispnum, po$ccode))]
+  oe$pt <- po$orig[match(paste(oe$dispnum, oe$target), paste(po$dispnum, po$ccode))]
+  stopifnot(!anyNA(oe$pi), !anyNA(oe$pt))
+  o1 <- oe[oe$pi == 1L & oe$pt == 1L, ]
+  isd1 <- tapply(o1$sidea1, o1$dispnum, function(s) if (length(unique(s)) == 1L) as.integer(s[1]) else NA_integer_)
+  ## rule 2 (direction rule) for every dispute of the fitted events
+  wi <- as.data.frame(peacesciencer::cow_war_inter)
+  ## war rule: the MID side of the war's INITIATOR states that take part in the dispute; if none does, of the states on the initiators' war side
+  war_init_states <- function(w, side_members = FALSE) { x <- wi[wi$warnum == w, ]; side <- unique(c(x$sidea1[x$initiator1 == 1], x$sidea2[x$initiator2 == 1])); stopifnot(length(side) == 1L)
+    if (!side_members) unique(c(x$ccode1[x$initiator1 == 1], x$ccode2[x$initiator2 == 1])) else unique(c(x$ccode1[x$sidea1 == side], x$ccode2[x$sidea2 == side])) }
+  side_dir <- function(d) {
+    wl <- unique(na.omit(oe$war_link[oe$dispnum == d]))
+    if (!length(wl)) return(c(side = 1L, rule = 2L))                                              # not war-linked: Side A
+    st <- unique(unlist(lapply(wl, war_init_states)))
+    if (!any(P$ccode[P$dispnum == d] %in% st)) st <- unique(unlist(lapply(wl, war_init_states, side_members = TRUE)))
+    s <- unique(P$side_entry[P$dispnum == d & P$ccode %in% st])
+    if (length(s) == 1L) c(side = as.integer(s), rule = 3L) else c(side = 1L, rule = 4L)          # rule 4: war mapping ambiguous -> Side A (counted)
+  }
+  ud <- unique(k_all$dispnum)
+  rule_d <- setNames(rep(1L, length(ud)), ud); isd <- setNames(unname(isd1[as.character(ud)]), ud)
+  for (d in ud[is.na(isd)]) { r <- side_dir(d); isd[as.character(d)] <- r[["side"]]; rule_d[as.character(d)] <- r[["rule"]] }
+  init_side <- unname(isd[as.character(k_all$dispnum)]); side_rule <- unname(rule_d[as.character(k_all$dispnum)])
+  stopifnot(!anyNA(init_side), all(init_side %in% 0:1))
+  SIDE_REVIEWED <- c(112L, 200L, 362L, 611L, 1035L, 1046L, 1293L, 1363L, 1379L, 2150L, 3098L, 3131L, 3826L); SIDE_HARD <- c(200L, 1379L)
+  side_case <- ifelse(ev$grp == 2L & k_all$dispnum %in% SIDE_HARD, "hard", ifelse(ev$grp == 2L & k_all$dispnum %in% SIDE_REVIEWED, "reviewed", ""))
+  side_unresolved <- ev$grp == 2L & side_rule == 4L
+  jr <- ev$grp == 2L
+  logf("types %s: initiating side of joiners' disputes by rule 1 (originator events) %d joiner events, war rule %d, Side A (non-war) %d, war mapping ambiguous (Side A) %d; reviewed cases %d (hard %d)",
+       TYPES, sum(jr & side_rule == 1L), sum(jr & side_rule == 3L), sum(jr & side_rule == 2L), sum(jr & side_rule == 4L), sum(side_case != ""), sum(side_case == "hard"))
+  init_side_used <- init_side
   j_init <- ev$grp == 2L & j_side == init_side_used
   ## Side-A labels before this fix, for the changed-event count
   old_init <- ev$grp == 2L & j_side == 1L
@@ -289,9 +321,14 @@ if (TYPES == "bcj") {
   }
   keep <- rep(TRUE, dat$E)
   chg <- which(ev$grp == 2L & j_init != old_init)
-  logf("types %s (P1-2 side fix): joiners on the initiating side %d, on the target side %d; joiners whose label changed from the Side-A rule %d (weight %.1f; side-B->initiating %d, side-A->target %d); unresolved joiners (Side-A fallback, flagged) %d (weight %.1f) in disputes %s; side-conflicted joiners %d",
+  logf("types %s (P1-2 side fix): joiners on the initiating side %d, on the target side %d; joiners whose label changed from the Side-A rule %d (weight %.1f; side-B->initiating %d, side-A->target %d); war-mapping-ambiguous joiners (Side A) %d in disputes %s; side-conflicted joiners %d",
        TYPES, sum(j_init), sum(ev$grp == 2L & !j_init), length(chg), sum(dat$ev_w[chg]), sum(j_init[chg]), sum(!j_init[chg]),
-       sum(side_unresolved), sum(dat$ev_w[side_unresolved]), paste(sort(unique(k_all$dispnum[side_unresolved])), collapse = " "), sum(ev$grp == 2L & P$side_conflict[prow]))
+       sum(side_unresolved), paste(sort(unique(k_all$dispnum[side_unresolved])), collapse = " "), sum(ev$grp == 2L & P$side_conflict[prow]))
+  ## regression checks from the case review: initiating side per reviewed dispute (1 = COW Side A)
+  exp_side <- c("112" = 1L, "362" = 1L, "1035" = 0L, "1293" = 1L, "1363" = 1L, "3098" = 1L, "200" = 0L, "611" = 1L, "1046" = 1L, "3826" = 0L, "1379" = 1L, "2150" = 1L, "3131" = 1L)
+  hit <- intersect(names(exp_side), as.character(ud)); got <- isd[hit]
+  if (any(got != exp_side[hit])) stop("side rule disagrees with the case review for disputes: ", paste(hit[got != exp_side[hit]], collapse = " "))
+  logf("check: initiating side matches the case review for %d reviewed disputes in the sample", length(hit))
   if (length(chg)) logf("types %s: changed joiner events (initiator->target year, dispute): %s", TYPES,
                         paste(sprintf("%d->%d %d (%d)", k_all$initiator[chg], k_all$target[chg], k_all$year[chg], k_all$dispnum[chg]), collapse = "; "))
   ## regression check: in dispute 258 a joiner on Germany's side (COW Side B) must be on the initiating side
@@ -397,11 +434,12 @@ if (DUMP_LONG) {
   ## outside bcd / bcjs); dispnums = every source dispute of a collapsed event (P2-13; disp is only the primary one).
   D$grp <- as.integer(ev$grp[L$ev_id])
   D$side_unresolved <- if (exists("side_unresolved")) side_unresolved[L$ev_id] else FALSE
+  D$side_case <- if (exists("side_case")) side_case[L$ev_id] else ""        # "" / "reviewed" / "hard" (joiner events of the case-reviewed disputes)
   src <- ev_rds[!ev_rds$escalation, c("initiator", "target", "year", "dispnums")]
   ek2 <- data.frame(ev_id = L$ev_id, initiator = D$c1, target = as.integer(alts$ccode2[dat$ev_row[L$ev_id]]), year = D$yr)
   ek2$key <- paste(ek2$initiator, ek2$target, ek2$year); src$key <- paste(src$initiator, src$target, src$year)
   D$dispnums <- vapply(src$dispnums[match(ek2$key, src$key)], function(x) paste(sort(unique(as.integer(strsplit(as.character(x), ";")[[1]]))), collapse = ";"), "")
-  stopifnot(!anyNA(D$grp), !anyNA(D$side_unresolved), all(nzchar(D$dispnums)),
+  stopifnot(!anyNA(D$grp), !anyNA(D$side_unresolved), !anyNA(D$side_case), all(nzchar(D$dispnums)),
             all(mapply(function(d, s) as.character(d) %in% strsplit(s, ";")[[1]], D$disp, D$dispnums)))   # the primary dispute is one of the sources
   logf("dump_long: events with more than one source dispute %d of %d", sum(grepl(";", D$dispnums[D$chosen == 1L])), sum(D$chosen == 1L))
   gc_hash <- tryCatch(system2("git", c("-C", v2_root(), "rev-parse", "HEAD"), stdout = TRUE, stderr = FALSE)[1], error = function(e) NA_character_)
