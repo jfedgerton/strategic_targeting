@@ -31,7 +31,9 @@ stopifnot(length(args) >= 3)
 DUMP <- args[1]; POSF <- args[2]; OUT_DIR <- args[3]
 opt <- function(name, default) { a <- grep(paste0("^--", name, "="), args, value = TRUE); if (length(a)) sub(paste0("^--", name, "="), "", a) else default }
 CORES <- as.integer(opt("cores", "1")); MAX_SPECS <- as.integer(opt("max_specs", "0"))
-YSCALE <- opt("yscale", "t"); stopifnot(YSCALE %in% c("t", "tm1"))   # PI 2026-11-18: both conventions (scale from year t, as 10_clogit_roles.R, or t-1, the positions' year)
+YSCALE <- opt("yscale", "t"); stopifnot(YSCALE %in% c("t", "tm1"))
+POS_LAG <- as.integer(opt("pos_lag", "1")); stopifnot(POS_LAG >= 1L)     # PI 2026-11-18: positions at t-L (punishment-vs-selection check)
+DECOMP <- as.integer(opt("decomp", "0")); stopifnot(DECOMP %in% c(0L, 5L, 10L))   # >0: dR = long-run baseline gap, plus type-specific recent change   # PI 2026-11-18: both conventions (scale from year t, as 10_clogit_roles.R, or t-1, the positions' year)
 dir.create(OUT_DIR, showWarnings = FALSE, recursive = TRUE)
 logf <- function(...) cat(sprintf("[%s] ", format(Sys.time(), "%H:%M:%S")), sprintf(...), "\n", sep = "")
 logf("R %s | survival %s | cores %d", getRversion(), packageVersion("survival"), CORES)
@@ -49,38 +51,55 @@ gap_scale <- function(v, yr) {
 dump <- readRDS(DUMP); D <- dump$D; ROLES <- dump$roles; Z_cols <- dump$Z_cols; G <- length(ROLES)
 stopifnot(all(c("ev_id", "chosen", "type", "w", "init", "disp", "init_disp", "dM", "dR", "c1", "c2", "yr", Z_cols) %in% names(D)),
           all(D$type %in% 0:(G - 1L)), all(tapply(D$chosen, D$ev_id, sum) == 1L))
-SCHEME <- paste0(dump$types, if (dump$rel_scale == "year") paste0("_relyear", if (YSCALE == "tm1") "tm1" else "") else "", if (isTRUE(dump$unit_weights)) "_uw" else "", "_", dump$sample)
+SCHEME <- paste0(dump$types, if (POS_LAG > 1L) paste0("_lag", POS_LAG) else "", if (DECOMP > 0L) paste0("_decomp", DECOMP) else "", if (dump$rel_scale == "year") paste0("_relyear", if (YSCALE == "tm1") "tm1" else "") else "", if (isTRUE(dump$unit_weights)) "_uw" else "", "_", dump$sample)
 if (YSCALE == "tm1" && dump$rel_scale != "year") stop("--yscale=tm1 needs a dump with rel_scale = year")
 logf("dump %s: scheme %s, %d rows, %d strata, types %s, rel_scale %s, commit %s", basename(DUMP), SCHEME, nrow(D), length(unique(D$ev_id)),
      paste(ROLES, collapse = "/"), dump$rel_scale, dump$git_commit)
 P <- readRDS(POSF); key <- P$key; Rm <- P$R; specs <- P$specs
 stopifnot(identical(colnames(Rm), specs$spec_id), nrow(key) == nrow(Rm), !anyDuplicated(key[, c("ccode", "year")]))
 kidx <- setNames(seq_len(nrow(key)), paste(key$ccode, key$year))
-i_row <- kidx[paste(D$c1, D$yr - 1L)]; j_row <- kidx[paste(D$c2, D$yr - 1L)]
+i_row <- kidx[paste(D$c1, D$yr - POS_LAG)]; j_row <- kidx[paste(D$c2, D$yr - POS_LAG)]
+if (POS_LAG > 1L) {   # states / years without a position at t-L: drop those alternatives, and the whole stratum if the chosen target or initiator lacks one
+  miss <- is.na(i_row) | is.na(j_row)
+  bad_ev <- unique(D$ev_id[miss & (D$chosen == 1L | is.na(i_row))])
+  keep <- !miss & !(D$ev_id %in% bad_ev)
+  logf("pos_lag = %d: dropped %d strata (chosen target or initiator without a position at t-%d) and %d other alternatives", POS_LAG, length(bad_ev), POS_LAG,
+       sum(miss & !(D$ev_id %in% bad_ev)))
+  D <- D[keep, ]; i_row <- i_row[keep]; j_row <- j_row[keep]
+  stopifnot(all(tapply(D$chosen, D$ev_id, sum) == 1L))
+}
 if (anyNA(i_row) || anyNA(j_row)) stop(sprintf("positions missing at t-1 for %d initiator / %d target rows", sum(is.na(i_row)), sum(is.na(j_row))))
 yr_ev <- as.character(D$yr)
 key_years <- split(seq_len(nrow(key)), key$year)
-stopifnot(all(unique(c(yr_ev, as.character(D$yr - 1L))) %in% names(key_years)))
+stopifnot(all(unique(c(yr_ev, as.character(D$yr - POS_LAG))) %in% names(key_years)))
 
 ## GPT review P2-5: the years a fit actually needs are the positions' year (t-1) plus, under the year-t scale, year t
-used_years <- sort(unique(if (dump$rel_scale == "year" && YSCALE == "t") c(D$yr, D$yr - 1L) else D$yr - 1L))
+used_years <- sort(unique(if (dump$rel_scale == "year" && YSCALE == "t") c(D$yr, D$yr - POS_LAG) else D$yr - POS_LAG))
+if (DECOMP > 0L) used_years <- sort(unique(c(used_years, unlist(lapply(used_years, function(y) (y - DECOMP + 1L):y)))))
+used_years <- used_years[used_years >= min(key$year)]
+## DECOMP: for key row (c, y), the indices of the same state's rows in years y-DECOMP+1..y (its long-run baseline window)
+if (DECOMP > 0L) {
+  base_idx <- lapply(seq_len(nrow(key)), function(k) { v <- kidx[paste(key$ccode[k], (key$year[k] - DECOMP + 1L):key$year[k])]; v[!is.na(v)] })
+  rbase <- function(R) vapply(base_idx, function(v) mean(R[v]), 0)
+}
 make_dR <- function(R) {                                          # R: position per key row
   sds <- vapply(key_years[as.character(used_years)], function(ix) sd(R[ix]), 0)
   if (any(sds < 1e-8)) stop(sprintf("position constant in event-used year(s) %s", paste(used_years[sds < 1e-8], collapse = " ")))
-  num <- R[i_row] - R[j_row]
+  if (DECOMP > 0L) { Rb_ <- rbase(R); num <- Rb_[i_row] - Rb_[j_row]; numc <- (R[i_row] - Rb_[i_row]) - (R[j_row] - Rb_[j_row]) } else num <- R[i_row] - R[j_row]
   if (dump$rel_scale == "year") {
-    sc_yr <- if (YSCALE == "t") yr_ev else as.character(D$yr - 1L)
+    sc_yr <- if (YSCALE == "t") yr_ev else as.character(D$yr - POS_LAG)
     ev_years <- unique(sc_yr)
     ys <- vapply(key_years[ev_years], function(ix) gap_scale(R[ix], rep(1L, length(ix))), 0)
     stopifnot(all(ys > 1e-8))
-    num / ys[sc_yr]
-  } else num / gap_scale(R, key$year)
+    sc <- ys[sc_yr]
+  } else sc <- gap_scale(R, key$year)
+  if (DECOMP > 0L) list(dR = num / sc, dRc = numc / sc) else num / sc
 }
 
 ## ---- 1. model machinery (as 10_clogit_roles.R section 4) ----------------------------------------------------------
 GAP <- c("dM", "dM2", "dR", "dR2", "dMR")
 GAP_G <- as.vector(outer(GAP, ROLES, paste, sep = "_"))
-fit_cl <- function(d, terms) coxph(as.formula(paste("Surv(rep(1, nrow(d)), chosen) ~", paste(c(terms, Z_cols), collapse = " + "), "+ strata(ev_id)")),
+fit_cl <- function(d, terms, zc = Z_cols) coxph(as.formula(paste("Surv(rep(1, nrow(d)), chosen) ~", paste(c(terms, zc), collapse = " + "), "+ strata(ev_id)")),
                                    data = d, weights = w, method = "breslow", cluster = init)
 vc_cl <- function(m, g) { Dd <- rowsum(residuals(m, type = "dfbeta", weighted = TRUE), g, reorder = FALSE); V <- crossprod(Dd); dimnames(V) <- list(names(coef(m)), names(coef(m))); V }
 vc_2w <- function(m, d) {
@@ -119,13 +138,16 @@ axis_rows <- function(spec, model, b, V, sfx, lab, minus_sfx = NULL) {
 }
 
 run_spec <- function(spec, dR) {
+  dRc <- NULL; if (is.list(dR)) { dRc <- dR$dRc; dR <- dR$dR }
   d <- D; d$dR <- dR
+  zc <- Z_cols
+  if (!is.null(dRc)) { for (g in 0:(G - 1L)) d[[paste0("dRc_", ROLES[g + 1])]] <- dRc * (d$type == g); zc <- c(Z_cols, paste0("dRc_", ROLES)) }
   if (!all(is.finite(d$dR))) stop("non-finite dR")
   d$dM2 <- d$dM^2; d$dR2 <- d$dR^2; d$dMR <- d$dM * d$dR
   for (g in 0:(G - 1L)) for (v in GAP) d[[paste0(v, "_", ROLES[g + 1])]] <- d[[v]] * (d$type == g)
   wrn <- character(0)
-  M0 <- withCallingHandlers(fit_cl(d, GAP), warning = function(w) { wrn <<- c(wrn, conditionMessage(w)); invokeRestart("muffleWarning") })
-  M1 <- withCallingHandlers(fit_cl(d, GAP_G), warning = function(w) { wrn <<- c(wrn, conditionMessage(w)); invokeRestart("muffleWarning") })
+  M0 <- withCallingHandlers(fit_cl(d, GAP, zc), warning = function(w) { wrn <<- c(wrn, conditionMessage(w)); invokeRestart("muffleWarning") })
+  M1 <- withCallingHandlers(fit_cl(d, GAP_G, zc), warning = function(w) { wrn <<- c(wrn, conditionMessage(w)); invokeRestart("muffleWarning") })
   ## GPT review P1-3: separation / non-convergence is an INVALID fit, kept in the census but with no inferential rows
   bad_w <- grepl("converge|infinite|singular", wrn, ignore.case = TRUE)
   invalid <- any(bad_w) || !all(is.finite(coef(M0))) || !all(is.finite(coef(M1))) || M0$iter >= 20L || M1$iter >= 20L
@@ -138,6 +160,9 @@ run_spec <- function(spec, dR) {
     out[[length(out) + 1]] <- axis_rows(spec, "M1", b1, V1, paste0("_", pr[1]), paste0(pr[1], "-", pr[2], ":"), minus_sfx = paste0("_", pr[2]))
   w <- wald(b1, V1, Rsel(names(b1), unlist(lapply(ROLES[-1], function(o) paste0(GAP, "_", o))), rep(paste0(GAP, "_", ROLES[1]), G - 1L)))
   out[[length(out) + 1]] <- row_out(spec, "M1", "surfaces_differ", w[["chi2"]], NA, w[["p"]], as.integer(w[["df"]]))
+  for (mm in list(list("M0", b0, V0), list("M1", b1, V1))) for (z in zc) {   # control coefficients (added variants: tgt_aggr, def_<role>, dRc_<role>)
+    a <- setNames(rep(0, length(mm[[2]])), names(mm[[2]])); a[z] <- 1; l <- lin(mm[[2]], mm[[3]], a)
+    out[[length(out) + 1]] <- row_out(spec, mm[[1]], paste0("z:", z), l[["est"]], l[["se"]]) }
   out[[length(out) + 1]] <- row_out(spec, "M0", "loglik", M0$loglik[2]); out[[length(out) + 1]] <- row_out(spec, "M1", "loglik", M1$loglik[2])
   out[[length(out) + 1]] <- row_out(spec, "M0", "cgm_neg_eigen", attr(V0, "n_neg")); out[[length(out) + 1]] <- row_out(spec, "M1", "cgm_neg_eigen", attr(V1, "n_neg"))
   out[[length(out) + 1]] <- row_out(spec, "M0", "iter", M0$iter); out[[length(out) + 1]] <- row_out(spec, "M1", "iter", M1$iter)
@@ -161,7 +186,8 @@ if (dump$rel_scale == "year") {
   dRb <- (Rb[i_row] - Rb[j_row]) / ysb[yr_ev]
 } else dRb <- (Rb[i_row] - Rb[j_row]) / gap_scale(posy$R_pr, posy$year)
 mx <- max(abs(dRb - D$dR)); logf("validation: rebuilt baseline dR vs dumped dR, max abs diff %.2e", mx)
-if (mx > 1e-8) stop("validation failed: the sweep does not reproduce the dumped relational gap")
+if (mx > 1e-8 && POS_LAG == 1L && DECOMP == 0L) stop("validation failed: the sweep does not reproduce the dumped relational gap")
+if (POS_LAG > 1L || DECOMP > 0L) logf("validation skipped (pos_lag %d, decomp %d): the BASELINE row uses the build positions at t-%d without decomposition", POS_LAG, DECOMP, POS_LAG)
 ## the key table (COW state-years) and sy_positions should hold the same state-years; differences change the year scale and are reported
 n_key_only <- sum(is.na(Rb)); n_pos_only <- sum(!paste(posy$ccode, posy$year) %in% paste(key$ccode, key$year))
 logf("state-years in the measure key but not in sy_positions %d; in sy_positions but not in the key %d (year scales use each measure's own key)", n_key_only, n_pos_only)
