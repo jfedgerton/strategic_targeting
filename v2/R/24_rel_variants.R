@@ -5,11 +5,12 @@
 ##                     (GML participant table, peacesciencer gml_part: sidea == 1 & orig == 1) to Z. Rival story: isolation proxies a
 ##                     target's own aggressive behavior. The current dispute is excluded explicitly (by dispnum), since a dispute that
 ##                     started before its escalation year t would otherwise fall inside t-5..t-1.
-##   --variant=expdef  adds each ALTERNATIVE target's pre-dispute defensibility (ATOP defense partners at t-1, initiator excluded; layers
+##   --variant=expdef  adds each ALTERNATIVE target's pre-dispute defensibility (ATOP defense partners in the year before the dispute start
+##                     with --anchor=onset (default), or before the event with --anchor=entry; initiator excluded; layers
 ##                     panel from 20_build_layers.R) as type-specific terms def_<role>. Ex-ante replacement for the realized-defender
 ##                     coding of s22: do choosers avoid defensible targets, and does the relational effect survive it?
 ##   --variant=drop    drops the strata of the listed disputes (--disputes=4137,4283) for leave-disputes-out checks.
-## Usage: Rscript v2/R/24_rel_variants.R <long_dump.rds> <out.rds> --variant=aggr|expdef|drop [--layers=<layers_dy.rds>] [--disputes=...]
+## Usage: Rscript v2/R/24_rel_variants.R <long_dump.rds> <out.rds> --variant=aggr|expdef|drop [--layers=<layers_dy.rds>] [--anchor=onset|entry] [--disputes=...]
 ## ============================================================================
 suppressMessages({ library(data.table); library(peacesciencer) })
 set.seed(123)
@@ -23,26 +24,44 @@ d <- readRDS(IN); D <- as.data.table(d$D)
 stopifnot(all(c("ev_id", "chosen", "type", "c1", "c2", "yr", "disp") %in% names(D)))
 n0 <- nrow(D); s0 <- uniqueN(D$ev_id)
 
+## ---- dispute start (GPT full audit 2026-11-19 P1-3): the AUTHORITATIVE dispute-level start year, not the earliest retained event ----------
+## GML dispute table (peacesciencer gml_mid_disps styear) for the event's primary dispute; events.rds month bounds only where GML has no row
+## (logged). Collapsed events (several source disputes, D$dispnums) are anchored on the primary dispute and counted where the source starts
+## differ. A start after the event year is a data conflict: listed, then set to the event year.
+disp_start <- function(D) {
+  st <- as.data.table(peacesciencer::gml_mid_disps)[, .(disp = as.integer(dispnum), st = as.integer(styear))]; stopifnot(!anyDuplicated(st$disp))
+  ev <- as.data.table(readRDS(file.path(d$data_dir, "events.rds")))[, .(disp = as.integer(dispnum), st_ev = as.integer(floor(ev_start_lo / 12)))][, .(st_ev = min(st_ev)), by = disp]
+  K <- unique(D[, .(ev_id, disp = as.integer(disp), yr, dispnums = if ("dispnums" %in% names(D)) dispnums else as.character(disp))])
+  K <- merge(K, st, by = "disp", all.x = TRUE); K <- merge(K, ev, by = "disp", all.x = TRUE)
+  logf("dispute start: GML styear for %d of %d events; events.rds fallback %d; none (event year) %d; GML and the build's earliest event disagree on %d events (GML used)",
+       sum(!is.na(K$st)), nrow(K), sum(is.na(K$st) & !is.na(K$st_ev)), sum(is.na(K$st) & is.na(K$st_ev)), sum(!is.na(K$st) & !is.na(K$st_ev) & K$st != K$st_ev))
+  K[is.na(st), st := st_ev]; K[is.na(st), st := yr]
+  multi <- K[grepl(";", dispnums)]
+  if (nrow(multi)) {
+    ms <- vapply(strsplit(multi$dispnums, ";"), function(x) { v <- st$st[match(as.integer(x), st$disp)]; v <- v[!is.na(v)]; if (length(v)) as.integer(diff(range(v))) else 0L }, 0L)
+    logf("dispute start: collapsed events %d; whose source disputes start in different years %d (anchored on the primary dispute)", nrow(multi), sum(ms > 0L))
+  }
+  late <- K[st > yr]
+  if (nrow(late)) logf("dispute start: %d events whose dispute start is after the event year (set to the event year): %s", nrow(late),
+                       paste(sprintf("disp %d st %d yr %d", late$disp, late$st, late$yr), collapse = "; "))
+  K[st > yr, st := yr]
+  K[, .(ev_id, st, dispnums)]
+}
+
 if (VAR == "aggr") {
   ## review P1-1 (2026-11-18): the window is anchored on the DISPUTE START year (st-5..st-1), not the event year, so it never overlaps the
-  ## ongoing war; dispute start = the earliest event-month bound in events.rds (the build's own), else GML styear; GML ends in 2010 (later windows truncated, logged).
-  ## Entered type-specific (aggr_<role>), since defenders' targets are by construction recent originators.
+  ## ongoing war; dispute start from disp_start() (GML dispute table, full audit P1-3); GML ends in 2010 (later windows are censored: flagged).
+  ## Entered type-specific (aggr_<role>), since defenders' targets are by construction recent originators. Every source dispute of the event
+  ## is excluded from the target's history (full audit P2-13).
   gp <- as.data.table(peacesciencer::gml_part)[sidea == 1 & orig == 1, .(dispnum = as.integer(dispnum), ccode = as.integer(ccode), styear = as.integer(styear))]
   gp <- unique(gp)
-  st <- as.data.table(peacesciencer::gml_mid_disps)[, .(disp = as.integer(dispnum), st = as.integer(styear))]
-  ev <- as.data.table(readRDS(file.path(d$data_dir, "events.rds")))[, .(disp = as.integer(dispnum), st_ev = as.integer(floor(ev_start_lo / 12)))][, .(st_ev = min(st_ev)), by = disp]
-  K <- unique(D[, .(c2, disp = as.integer(disp), yr)])
-  K <- merge(K, st, by = "disp", all.x = TRUE); K <- merge(K, ev, by = "disp", all.x = TRUE)
-  ## the build's own dispute start (events.rds, COW-based month bounds) is primary; GML styear only where the build has none
-  logf("aggr: dispute start from events.rds for %.3f of event rows; GML styear otherwise; build and GML start years disagree on %d rows",
-       mean(!is.na(K$st_ev)), sum(!is.na(K$st) & !is.na(K$st_ev) & K$st != K$st_ev))
-  K[, st := fifelse(!is.na(st_ev), st_ev, st)]; K[is.na(st), st := yr]
-  logf("aggr: event rows whose dispute start is after the event year %d (start set to the event year)", sum(K$st > K$yr)); K[st > yr, st := yr]
-  K[, tgt_aggr_n := mapply(function(c, s0, dd) gp[ccode == c & styear >= s0 - 5L & styear <= s0 - 1L & dispnum != dd, uniqueN(dispnum)], c2, st, disp)]
-  logf("aggr: event rows whose window passes the end of GML (2010) %d", sum(K$st - 1L > 2010L))
-  D[, disp_i := as.integer(disp)]
-  D <- merge(D, K[, .(c2, disp_i = disp, yr, tgt_aggr_n)], by = c("c2", "disp_i", "yr"), all.x = TRUE, sort = FALSE)
-  stopifnot(!anyNA(D$tgt_aggr_n), nrow(D) == n0); D[, disp_i := NULL]
+  S <- disp_start(D)
+  K <- unique(merge(D[, .(ev_id, c2, disp = as.integer(disp))], S, by = "ev_id"))
+  K[, tgt_aggr_n := mapply(function(c, s0, src) gp[ccode == c & styear >= s0 - 5L & styear <= s0 - 1L & !(dispnum %in% as.integer(strsplit(src, ";")[[1]])), uniqueN(dispnum)], c2, st, dispnums)]
+  K[, aggr_censored := st - 1L > 2010L]
+  logf("aggr: strata whose window passes the end of GML (2010; flagged aggr_censored, counts are a lower bound) %d", uniqueN(K[aggr_censored == TRUE, ev_id]))
+  D <- merge(D, K[, .(ev_id, c2, tgt_aggr_n, aggr_censored)], by = c("ev_id", "c2"), all.x = TRUE, sort = FALSE)
+  stopifnot(!anyNA(D$tgt_aggr_n), nrow(D) == n0)
   for (g in seq_along(d$roles)) D[, (paste0("aggr_", d$roles[g])) := log1p(tgt_aggr_n) * (type == g - 1L)]
   for (g in seq_along(d$roles)) logf("aggr: type %s, mean originated MIDs chosen %.2f vs alternatives %.2f", d$roles[g],
                                      mean(D[type == g - 1L & chosen == 1, tgt_aggr_n]), mean(D[type == g - 1L & chosen == 0, tgt_aggr_n]))
@@ -54,10 +73,18 @@ if (VAR == "expdef") {
   ## Pre-dispute defensibility of EVERY alternative target (never of the chosen one only: splitting events by the chosen target's
   ## attribute would define the type from the outcome). n_def = ATOP defense partners of the alternative at t-1, initiator excluded.
   ## Enters as type-specific terms def_<role> = log(1 + n_def) x 1[type == role], so each type has its own response to defensibility.
+  ## GPT full audit 2026-11-19 P1-5: --anchor=onset (default) counts partners in the year before the DISPUTE START (disp_start()), so a late
+  ## joiner's alternatives are measured before the conflict; --anchor=entry keeps the year before the EVENT (pre-entry defensibility, which the
+  ## dispute itself can change: a possible mediator, reported as a separate variant, tag _expdefentry).
+  ANCHOR <- opt("anchor", "onset"); stopifnot(ANCHOR %in% c("onset", "entry"))
   L <- as.data.table(readRDS(opt("layers", "")))[def == 1L, .(ccode1, ccode2, year)]
   L2 <- rbind(L[, .(a = ccode1, b = ccode2, year)], L[, .(a = ccode2, b = ccode1, year)])
   cnt <- L2[, .(n_all = uniqueN(b)), by = .(a, year)]
-  D[, yr_m1 := yr - 1L]
+  if (ANCHOR == "onset") {
+    S <- disp_start(D); D <- merge(D, S[, .(ev_id, st)], by = "ev_id", sort = FALSE); D[, yr_m1 := st - 1L]
+    logf("expdef: anchor = dispute start - 1; events where it differs from event year - 1: %d of %d", uniqueN(D[st != yr, ev_id]), uniqueN(D$ev_id))
+    D[, st := NULL]
+  } else D[, yr_m1 := yr - 1L]
   D <- merge(D, cnt, by.x = c("c2", "yr_m1"), by.y = c("a", "year"), all.x = TRUE, sort = FALSE)
   D[is.na(n_all), n_all := 0L]
   ## exclude the initiator if it is itself a defense partner of the alternative
@@ -70,13 +97,16 @@ if (VAR == "expdef") {
        mean(D$n_def > 0), mean(D[chosen == 1, n_def] > 0), mean(D[chosen == 1, n_def]), mean(D[chosen == 0, n_def]))
   D[, c("yr_m1", "n_all", "ally_init") := NULL]
   d$Z_cols <- c(d$Z_cols, paste0("def_", d$roles))
-  d$types <- paste0(d$types, "_expdef")
+  d$types <- paste0(d$types, if (ANCHOR == "onset") "_expdef" else "_expdefentry")
 }
 
 if (VAR == "drop") {
   dd <- strsplit(opt("disputes", ""), ",")[[1]]; stopifnot(length(dd) > 0)
-  D <- D[!(as.character(disp) %in% dd)]
-  logf("drop: removed disputes %s (%d strata)", paste(dd, collapse = ","), s0 - uniqueN(D$ev_id))
+  ## full audit P2-13: an event is dropped when ANY of its source disputes is listed (not only its primary dispute)
+  hit <- if ("dispnums" %in% names(D)) vapply(strsplit(D$dispnums, ";"), function(x) any(x %in% dd), TRUE) else as.character(D$disp) %in% dd
+  n_sec <- if ("dispnums" %in% names(D)) uniqueN(D$ev_id[hit & !(as.character(D$disp) %in% dd)]) else 0L
+  D <- D[!hit]
+  logf("drop: removed disputes %s (%d strata; %d of them only through a secondary source dispute)", paste(dd, collapse = ","), s0 - uniqueN(D$ev_id), n_sec)
   d$types <- paste0(d$types, "_drop", paste(dd, collapse = "-"))   # review P3-11: tag names the disputes
 }
 

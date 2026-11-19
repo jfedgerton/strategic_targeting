@@ -264,16 +264,39 @@ if (TYPES == "bcj") {
   ROLES <- c("one_one", "one_many", "many_one", "many_many"); t_ev <- 2L * as.integer(ev$grp > 0L) + as.integer(n_opp > 1L); keep <- rep(TRUE, dat$E)
   logf("types s22: 1v1 %d, 1 v many %d, many v 1 %d, many v many %d (weights %s)", sum(t_ev == 0L), sum(t_ev == 1L), sum(t_ev == 2L), sum(t_ev == 3L),
        paste(sprintf("%.1f", vapply(0:3, function(g) sum(dat$ev_w[t_ev == g]), 0)), collapse = " / "))
-} else if (TYPES == "bcd") {   # PI 2026-11-17: bilateral / coalition choosers (originators + side-A joiners) / defenders (side-B joiners)
+} else if (TYPES %in% c("bcd", "bcjs")) {
+  ## GPT full audit 2026-11-19 P1-2: COW-MID Side A is the side of the FIRST codable action, not the aggressor, and the war-direction rule
+  ## (helpers_data.R, direction for war-level disputes) can make the coded initiator a Side-B state (dispute 258: Germany -> Poland). A joiner is
+  ## on the INITIATING side when its initial COW side equals the side of the dispute's coded originator-initiators: the COW side (sidea1, raw,
+  ## post-flip) of the non-escalation events in events.rds with orig1 == 1 and orig2 == 1 (originator against originator) in that dispute.
+  ## Unresolved disputes (no such event, or such events from both sides) fall back to the Side-A rule and are flagged (side_unresolved) so a
+  ## sensitivity can drop them. Names kept for downstream scripts: bcd chooser = originators + INITIATING-side joiners, defender = TARGET-side
+  ## joiners; bcjs joinA = initiating-side joiners, joinB = target-side joiners (no longer literal COW sides).
   stopifnot(exists("prow"), !ENTRY_MOD)
   j_side <- P$side_entry[prow]; stopifnot(!anyNA(j_side[ev$grp == 2L]), all(j_side[ev$grp == 2L] %in% 0:1))
-  ROLES <- c("bil", "chooser", "defender"); t_ev <- ifelse(ev$grp == 0L, 0L, ifelse(ev$grp == 1L | j_side == 1L, 1L, 2L)); keep <- rep(TRUE, dat$E)
-  logf("types bcd: choosers = coalition originators %d + side-A joiners %d; defenders = side-B joiners %d", sum(ev$grp == 1L), sum(ev$grp == 2L & j_side == 1L), sum(t_ev == 2L))
-} else if (TYPES == "bcjs") {   # PI 2026-11-17: four types, joiners split by side at entry (COW side A = initiating side, side B = targeted side)
-  stopifnot(exists("prow"), !ENTRY_MOD)
-  j_side <- P$side_entry[prow]; stopifnot(!anyNA(j_side[ev$grp == 2L]), all(j_side[ev$grp == 2L] %in% 0:1))
-  ROLES <- c("bil", "coal", "joinA", "joinB"); t_ev <- ifelse(ev$grp < 2L, ev$grp, ifelse(j_side == 1L, 2L, 3L)); keep <- rep(TRUE, dat$E)
-  logf("types bcjs: joiners on side A %d, side B %d; side-conflicted joiners (classed by their initial side) %d", sum(t_ev == 2L), sum(t_ev == 3L), sum(ev$grp == 2L & P$side_conflict[prow]))
+  oo <- ev_rds[!ev_rds$escalation & ev_rds$orig1 == 1L & ev_rds$orig2 == 1L, c("dispnum", "sidea1")]
+  isd <- tapply(oo$sidea1, oo$dispnum, function(s) if (length(unique(s)) == 1L) as.integer(s[1]) else NA_integer_)
+  init_side <- unname(isd[as.character(k_all$dispnum)])                                     # NA = no originator-originator event or both sides
+  side_unresolved <- ev$grp == 2L & is.na(init_side)
+  init_side_used <- ifelse(is.na(init_side), 1L, init_side)                                  # unresolved -> Side-A rule (flagged)
+  j_init <- ev$grp == 2L & j_side == init_side_used
+  ## Side-A labels before this fix, for the changed-event count
+  old_init <- ev$grp == 2L & j_side == 1L
+  if (TYPES == "bcd") {
+    ROLES <- c("bil", "chooser", "defender"); t_ev <- ifelse(ev$grp == 0L, 0L, ifelse(ev$grp == 1L | j_init, 1L, 2L))
+  } else {
+    ROLES <- c("bil", "coal", "joinA", "joinB"); t_ev <- ifelse(ev$grp < 2L, ev$grp, ifelse(j_init, 2L, 3L))
+  }
+  keep <- rep(TRUE, dat$E)
+  chg <- which(ev$grp == 2L & j_init != old_init)
+  logf("types %s (P1-2 side fix): joiners on the initiating side %d, on the target side %d; joiners whose label changed from the Side-A rule %d (weight %.1f; side-B->initiating %d, side-A->target %d); unresolved joiners (Side-A fallback, flagged) %d (weight %.1f) in disputes %s; side-conflicted joiners %d",
+       TYPES, sum(j_init), sum(ev$grp == 2L & !j_init), length(chg), sum(dat$ev_w[chg]), sum(j_init[chg]), sum(!j_init[chg]),
+       sum(side_unresolved), sum(dat$ev_w[side_unresolved]), paste(sort(unique(k_all$dispnum[side_unresolved])), collapse = " "), sum(ev$grp == 2L & P$side_conflict[prow]))
+  if (length(chg)) logf("types %s: changed joiner events (initiator->target year, dispute): %s", TYPES,
+                        paste(sprintf("%d->%d %d (%d)", k_all$initiator[chg], k_all$target[chg], k_all$year[chg], k_all$dispnum[chg]), collapse = "; "))
+  ## regression check: in dispute 258 a joiner on Germany's side (COW Side B) must be on the initiating side
+  g258 <- which(ev$grp == 2L & k_all$dispnum == 258L & j_side == P$side_entry[which(P$dispnum == 258L & P$ccode == 255L)[1]])
+  if (length(g258)) { stopifnot(all(j_init[g258])); logf("check: %d joiner events on Germany's side of dispute 258 are on the initiating side", length(g258)) }
 } else {
   ROLES <- c("bil", "coal"); t_ev <- as.integer(ev$grp > 0L); keep <- ev$grp != 1L
 }
@@ -369,11 +392,24 @@ if (DUMP_LONG) {
   D <- L[, keep_cols]
   D$c1 <- as.integer(alts$ccode1[L$row]); D$c2 <- as.integer(alts$ccode2[L$row]); D$yr <- as.integer(alts$year[L$row])
   stopifnot(!anyNA(D[, c("c1", "c2", "yr")]), all(D$c1 == D$init), all(D$c1 != D$c2))
+  ## GPT full audit 2026-11-19: event-level provenance for sensitivities. grp = bcj group (0 alone originator, 1 co-originator, 2 joiner) so
+  ## originators and joiners can be separated in any scheme; side_unresolved = joiner whose initiating side could not be resolved (P1-2; FALSE
+  ## outside bcd / bcjs); dispnums = every source dispute of a collapsed event (P2-13; disp is only the primary one).
+  D$grp <- as.integer(ev$grp[L$ev_id])
+  D$side_unresolved <- if (exists("side_unresolved")) side_unresolved[L$ev_id] else FALSE
+  src <- ev_rds[!ev_rds$escalation, c("initiator", "target", "year", "dispnums")]
+  ek2 <- data.frame(ev_id = L$ev_id, initiator = D$c1, target = as.integer(alts$ccode2[dat$ev_row[L$ev_id]]), year = D$yr)
+  ek2$key <- paste(ek2$initiator, ek2$target, ek2$year); src$key <- paste(src$initiator, src$target, src$year)
+  D$dispnums <- vapply(src$dispnums[match(ek2$key, src$key)], function(x) paste(sort(unique(as.integer(strsplit(as.character(x), ";")[[1]]))), collapse = ";"), "")
+  stopifnot(!anyNA(D$grp), !anyNA(D$side_unresolved), all(nzchar(D$dispnums)),
+            all(mapply(function(d, s) as.character(d) %in% strsplit(s, ";")[[1]], D$disp, D$dispnums)))   # the primary dispute is one of the sources
+  logf("dump_long: events with more than one source dispute %d of %d", sum(grepl(";", D$dispnums[D$chosen == 1L])), sum(D$chosen == 1L))
   gc_hash <- tryCatch(system2("git", c("-C", v2_root(), "rev-parse", "HEAD"), stdout = TRUE, stderr = FALSE)[1], error = function(e) NA_character_)
   gc_dirty <- tryCatch(length(system2("git", c("-C", v2_root(), "status", "--porcelain", "--untracked-files=no"), stdout = TRUE, stderr = FALSE)) > 0, error = function(e) NA)
   if (isTRUE(gc_dirty)) gc_hash <- paste0(gc_hash, "-dirty")   # review P3-21
   od <- file.path(v2_root(), "output", "rel_sweep"); dir.create(od, showWarnings = FALSE, recursive = TRUE)
-  f_out <- file.path(od, paste0("long_", TYPES, if (REL_SCALE == "year") "_relyear" else "", if (UNITW) "_uw" else "", "_", SAMPLE, ".rds"))
+  ## GPT full audit P1-1: the bilateral rule is part of the dump's identity (onset and ever can no longer overwrite each other)
+  f_out <- file.path(od, paste0("long_", TYPES, "_", if (BILAT == "onset") "bon" else "ever", if (REL_SCALE == "year") "_relyear" else "", if (UNITW) "_uw" else "", "_", SAMPLE, ".rds"))
   saveRDS(list(D = D, roles = ROLES, Z_cols = Z_cols, rel_scale = REL_SCALE, types = TYPES, sample = SAMPLE, bilateral_rule = BILAT, unit_weights = UNITW,
                data_dir = data_dir, cell = cell, git_commit = gc_hash, built = format(Sys.time())), f_out)
   logf("dump_long: wrote %s (%d rows, %d strata); no fits run", f_out, nrow(D), length(unique(D$ev_id)))

@@ -16,6 +16,8 @@
 ## also t under the year-t scale): the year scale would be ~0 and the gap ~1e13 (independent review 2026-11-18, P1-1; GPT P2-5).
 ## A fit with separation / non-convergence warnings, non-finite coefficients or the iteration limit is model = INVALID: it stays in the
 ## census with its iterations and max |dR| but has no estimate rows (GPT review P1-3). Each sweep log line is the census for that file.
+## Validity is per model (full audit 2026-11-19 P2-11): an invalid M1 leaves M0 rows in place. M0 pools type-specific controls (P2-6); M0t
+## (pooled gaps, type-specific controls) is added when such controls exist. The scheme tag carries the dump's bilateral rule (_bon / _ever).
 ## Per spec the output also records coxph iterations, any coxph warning, and max |dR| (review P2-7).
 ##
 ## Output (one row per spec x scheme x quantity): <out_dir>/sweep_<scheme tag>_<positions file stem>.csv with
@@ -54,7 +56,11 @@ gap_scale <- function(v, yr) {
 dump <- readRDS(DUMP); D <- dump$D; ROLES <- dump$roles; Z_cols <- dump$Z_cols; G <- length(ROLES)
 stopifnot(all(c("ev_id", "chosen", "type", "w", "init", "disp", "init_disp", "dM", "dR", "c1", "c2", "yr", Z_cols) %in% names(D)),
           all(D$type %in% 0:(G - 1L)), all(tapply(D$chosen, D$ev_id, sum) == 1L))
-SCHEME <- paste0(dump$types, if (SAMPLE_LAG != 0L) paste0("_samp", if (SAMPLE_LAG < 0L) paste0("lead", -SAMPLE_LAG) else SAMPLE_LAG) else "", if (POS_LAG != 1L) (if (POS_LAG < 0L) paste0("_lead", -POS_LAG) else paste0("_lag", POS_LAG)) else "", if (DECOMP > 0L) paste0("_decomp", DECOMP) else "", if (dump$rel_scale == "year") paste0("_relyear", if (YSCALE == "tm1") "tm1" else "") else "", if (isTRUE(dump$unit_weights)) "_uw" else "", "_", dump$sample)
+## GPT full audit 2026-11-19 P1-1: the bilateral rule must be recorded in the dump, must match --bilateral when given, and is part of the scheme tag
+BILAT_ARG <- opt("bilateral", "")
+if (is.null(dump$bilateral_rule) || !(dump$bilateral_rule %in% c("onset", "ever"))) stop("dump has no bilateral_rule (rebuild it with 10_clogit_roles.R)")
+if (nzchar(BILAT_ARG) && BILAT_ARG != dump$bilateral_rule) stop(sprintf("--bilateral=%s but the dump was built with %s", BILAT_ARG, dump$bilateral_rule))
+SCHEME <- paste0(dump$types, if (dump$bilateral_rule == "onset") "_bon" else "_ever", if (SAMPLE_LAG != 0L) paste0("_samp", if (SAMPLE_LAG < 0L) paste0("lead", -SAMPLE_LAG) else SAMPLE_LAG) else "", if (POS_LAG != 1L) (if (POS_LAG < 0L) paste0("_lead", -POS_LAG) else paste0("_lag", POS_LAG)) else "", if (DECOMP > 0L) paste0("_decomp", DECOMP) else "", if (dump$rel_scale == "year") paste0("_relyear", if (YSCALE == "tm1") "tm1" else "") else "", if (isTRUE(dump$unit_weights)) "_uw" else "", "_", dump$sample)
 if (YSCALE == "tm1" && dump$rel_scale != "year") stop("--yscale=tm1 needs a dump with rel_scale = year")
 logf("dump %s: scheme %s, %d rows, %d strata, types %s, rel_scale %s, commit %s", basename(DUMP), SCHEME, nrow(D), length(unique(D$ev_id)),
      paste(ROLES, collapse = "/"), dump$rel_scale, dump$git_commit)
@@ -162,30 +168,42 @@ run_spec <- function(spec, dR) {
   if (!all(is.finite(d$dR))) stop("non-finite dR")
   d$dM2 <- d$dM^2; d$dR2 <- d$dR^2; d$dMR <- d$dM * d$dR
   for (g in 0:(G - 1L)) for (v in GAP) d[[paste0(v, "_", ROLES[g + 1])]] <- d[[v]] * (d$type == g)
-  wrn <- character(0)
-  M0 <- withCallingHandlers(fit_cl(d, GAP, zc), warning = function(w) { wrn <<- c(wrn, conditionMessage(w)); invokeRestart("muffleWarning") })
-  M1 <- withCallingHandlers(fit_cl(d, GAP_G, zc), warning = function(w) { wrn <<- c(wrn, conditionMessage(w)); invokeRestart("muffleWarning") })
-  ## GPT review P1-3: separation / non-convergence is an INVALID fit, kept in the census but with no inferential rows
-  bad_w <- grepl("converge|infinite|singular", wrn, ignore.case = TRUE)
-  invalid <- any(bad_w) || !all(is.finite(coef(M0))) || !all(is.finite(coef(M1))) || M0$iter >= 20L || M1$iter >= 20L
-  if (invalid) return(rbind(row_out(spec, "INVALID", paste0("fit invalid: ", if (length(wrn)) paste(unique(wrn), collapse = " | ") else "non-finite coefficients or iteration limit")),
-                            row_out(spec, "M0", "iter", M0$iter), row_out(spec, "M1", "iter", M1$iter), row_out(spec, "M1", "max_abs_dR", max(abs(d$dR)))))
-  V0 <- vc_2w(M0, d); V1 <- vc_2w(M1, d); b0 <- coef(M0); b1 <- coef(M1)
-  out <- list(axis_rows(spec, "M0", b0, V0, "", ""))
-  for (k in ROLES) out[[length(out) + 1]] <- axis_rows(spec, "M1", b1, V1, paste0("_", k), paste0(k, ":"))
-  for (pr in lapply(combn(ROLES, 2, simplify = FALSE), rev))
-    out[[length(out) + 1]] <- axis_rows(spec, "M1", b1, V1, paste0("_", pr[1]), paste0(pr[1], "-", pr[2], ":"), minus_sfx = paste0("_", pr[2]))
-  w <- wald(b1, V1, Rsel(names(b1), unlist(lapply(ROLES[-1], function(o) paste0(GAP, "_", o))), rep(paste0(GAP, "_", ROLES[1]), G - 1L)))
-  out[[length(out) + 1]] <- row_out(spec, "M1", "surfaces_differ", w[["chi2"]], NA, w[["p"]], as.integer(w[["df"]]))
-  for (mm in list(list("M0", b0, V0), list("M1", b1, V1))) for (z in zc) {   # control coefficients (added variants: tgt_aggr, def_<role>, dRc_<role>)
-    a <- setNames(rep(0, length(mm[[2]])), names(mm[[2]])); a[z] <- 1; l <- lin(mm[[2]], mm[[3]], a)
-    out[[length(out) + 1]] <- row_out(spec, mm[[1]], paste0("z:", z), l[["est"]], l[["se"]]) }
-  out[[length(out) + 1]] <- row_out(spec, "M0", "loglik", M0$loglik[2]); out[[length(out) + 1]] <- row_out(spec, "M1", "loglik", M1$loglik[2])
-  out[[length(out) + 1]] <- row_out(spec, "M0", "cgm_neg_eigen", attr(V0, "n_neg")); out[[length(out) + 1]] <- row_out(spec, "M1", "cgm_neg_eigen", attr(V1, "n_neg"))
-  out[[length(out) + 1]] <- row_out(spec, "M0", "iter", M0$iter); out[[length(out) + 1]] <- row_out(spec, "M1", "iter", M1$iter)
+  ## GPT full audit 2026-11-19 P2-6: M0 is the FULLY pooled benchmark -- type-specific controls (x_<role> = x * 1[type == role], from
+  ## 24_rel_variants.R or the decomposition) are summed back into one pooled column, so M0 is the same model under every type scheme.
+  ## When such controls exist, M0t keeps them type-specific with pooled gap terms (the model nested in M1, for the M0t-vs-M1 comparison).
+  zc0 <- zc; ts_groups <- list()
+  for (z in zc) for (k in ROLES) if (endsWith(z, paste0("_", k))) { pre <- substr(z, 1, nchar(z) - nchar(k) - 1L); ts_groups[[pre]] <- c(ts_groups[[pre]], z) }
+  ts_groups <- ts_groups[vapply(ts_groups, length, 0L) == G]
+  for (pre in names(ts_groups)) { pc <- paste0(pre, "_pooled"); d[[pc]] <- Reduce(`+`, lapply(ts_groups[[pre]], function(z) d[[z]])); zc0 <- c(setdiff(zc0, ts_groups[[pre]]), pc) }
+  ## GPT review P1-3 + full audit P2-11: each model has its own validity; an invalid M1 no longer removes a usable M0 (and vice versa)
+  fit_w <- function(gap, z) { w_ <- character(0); m <- withCallingHandlers(fit_cl(d, gap, z), warning = function(w) { w_ <<- c(w_, conditionMessage(w)); invokeRestart("muffleWarning") })
+    bad <- any(grepl("converge|infinite|singular", w_, ignore.case = TRUE)) || !all(is.finite(coef(m))) || m$iter >= 20L
+    list(m = m, wrn = w_, bad = bad) }
+  fits <- list(M0 = fit_w(GAP, zc0), M1 = fit_w(GAP_G, zc))
+  if (length(ts_groups)) fits$M0t <- fit_w(GAP, zc)
+  out <- list()
+  for (nm_ in names(fits)) {
+    f <- fits[[nm_]]
+    if (f$bad) { out[[length(out) + 1]] <- row_out(spec, "INVALID", paste0(nm_, " fit invalid: ", if (length(f$wrn)) paste(unique(f$wrn), collapse = " | ") else "non-finite coefficients or iteration limit"))
+                 out[[length(out) + 1]] <- row_out(spec, nm_, "iter", f$m$iter); next }
+    b <- coef(f$m); V <- vc_2w(f$m, d); zz <- if (nm_ == "M0") zc0 else zc
+    if (nm_ == "M1") {
+      for (k in ROLES) out[[length(out) + 1]] <- axis_rows(spec, "M1", b, V, paste0("_", k), paste0(k, ":"))
+      if (G >= 2L) {
+        for (pr in lapply(combn(ROLES, 2, simplify = FALSE), rev))
+          out[[length(out) + 1]] <- axis_rows(spec, "M1", b, V, paste0("_", pr[1]), paste0(pr[1], "-", pr[2], ":"), minus_sfx = paste0("_", pr[2]))
+        w <- wald(b, V, Rsel(names(b), unlist(lapply(ROLES[-1], function(o) paste0(GAP, "_", o))), rep(paste0(GAP, "_", ROLES[1]), G - 1L)))
+        out[[length(out) + 1]] <- row_out(spec, "M1", "surfaces_differ", w[["chi2"]], NA, w[["p"]], as.integer(w[["df"]]))
+      }
+    } else out[[length(out) + 1]] <- axis_rows(spec, nm_, b, V, "", "")
+    for (z in zz) { a <- setNames(rep(0, length(b)), names(b)); a[z] <- 1; l <- lin(b, V, a)   # control coefficients (variants: aggr_*, def_*, dRc_*)
+      out[[length(out) + 1]] <- row_out(spec, nm_, paste0("z:", z), l[["est"]], l[["se"]]) }
+    out[[length(out) + 1]] <- row_out(spec, nm_, "loglik", f$m$loglik[2]); out[[length(out) + 1]] <- row_out(spec, nm_, "cgm_neg_eigen", attr(V, "n_neg"))
+    out[[length(out) + 1]] <- row_out(spec, nm_, "iter", f$m$iter)
+    out[[length(out) + 1]] <- row_out(spec, nm_, "n_warnings", length(f$wrn))   # only benign warnings can remain here
+    if (length(f$wrn)) out[[length(out)]]$quantity <- paste0("n_warnings: ", paste(unique(f$wrn), collapse = " | "))
+  }
   out[[length(out) + 1]] <- row_out(spec, "M1", "max_abs_dR", max(abs(d$dR)))
-  out[[length(out) + 1]] <- row_out(spec, "M1", "n_warnings", length(wrn))   # only benign warnings can remain here
-  if (length(wrn)) out[[length(out)]]$quantity <- paste0("n_warnings: ", paste(unique(wrn), collapse = " | "))
   out <- do.call(rbind, out)
   n_na <- sum(out$df > 1 & is.na(out$p))                          # GPT review P1-3: Wald tests that could not be computed (singular)
   rbind(out, row_out(spec, "ALL", "n_wald_na", n_na))
@@ -235,8 +253,12 @@ stopifnot(setequal(unique(out$spec_id), c("BASELINE|igo_pagerank_build|pr", coln
 n_err <- sum(out$model == "ERROR")
 f_out <- file.path(OUT_DIR, sprintf("sweep_%s_%s.csv", SCHEME, sub("\\.rds$", "", basename(POSF))))
 write.csv(out, f_out, row.names = FALSE)
-logf("CENSUS %s: specs %d | valid %d | skipped (constant in a used year) %d | invalid fits (separation / non-convergence) %d | errors %d | valid fits with a Wald test not computable %d | in %.1f min",
-     f_out, length(todo), length(setdiff(unique(out$spec_id[out$model == "M0"]), unique(out$spec_id[out$model == "INVALID"]))) - 1L,
-     length(unique(out$spec_id[out$model == "SKIPPED"])), length(unique(out$spec_id[out$model == "INVALID"])), n_err,
+## census per model (full audit P2-11): valid = the model's estimate rows exist; candidate specs only (BASELINE excluded)
+cand <- out[out$spec_id != "BASELINE|igo_pagerank_build|pr", ]
+nv <- function(m) length(unique(cand$spec_id[cand$model == m & cand$quantity %in% c("u_R_less", paste0(ROLES[1], ":u_R_less"))]))
+inv <- function(m) length(unique(cand$spec_id[cand$model == "INVALID" & startsWith(cand$quantity, paste0(m, " fit invalid"))]))
+logf("CENSUS %s: specs %d | valid M0 %d, M1 %d | skipped (constant in a used year) %d | invalid fits M0 %d, M1 %d | errors %d | valid fits with a Wald test not computable %d | in %.1f min",
+     f_out, length(todo), nv("M0"), nv("M1"),
+     length(unique(cand$spec_id[cand$model == "SKIPPED"])), inv("M0"), inv("M1"), n_err,
      length(unique(out$spec_id[out$quantity == "n_wald_na" & out$est > 0])), as.numeric(difftime(Sys.time(), t0, units = "mins")))
 if (n_err > 0) logf("ERRORS: %s", paste(unique(out$quantity[out$model == "ERROR"]), collapse = " | "))

@@ -25,9 +25,11 @@ Rscript -e 'cat(R.version.string, "\n"); for (p in c("peacesciencer","fixest","i
 Rscript v2/R/20_build_layers.R "$NET" "$OUT/layers_dy.rds" 2>&1 | tee -a "$LOG"
 
 ## 2. long frames; every scheme also yields the pooled model (M0)
+## GPT full audit 2026-11-19 P1-1: the design is coalition status AT ONSET; the rule is passed explicitly and is part of every dump name
+BILAT=onset
 for T in bc bcj bcjs bcd s22; do
-  Rscript v2/R/10_clogit_roles.R --comparison=directed --roles=bcj --entry=later --types=$T --rel_scale=year --boot=0 --dump_long=TRUE 2>&1 | tail -2 | tee -a "$LOG"
-  mv v2/output/rel_sweep/long_${T}_relyear_fmid.rds "$OUT/"   # the dump script writes to v2/output/rel_sweep; move it into this run
+  Rscript v2/R/10_clogit_roles.R --comparison=directed --roles=bcj --entry=later --types=$T --rel_scale=year --bilateral=$BILAT --boot=0 --dump_long=TRUE 2>&1 | tail -2 | tee -a "$LOG"
+  mv v2/output/rel_sweep/long_${T}_bon_relyear_fmid.rds "$OUT/"   # the dump script writes to v2/output/rel_sweep; move it into this run
 done
 
 ## 3. positions (PI 2026-11-18: W1-W4, clipped residuals; PTAs both ways; dipl arm at pta=all only)
@@ -45,13 +47,13 @@ N_FOUND=$(ls "$OUT"/positions/positions_*.rds | wc -l); [ "$N_FOUND" -eq "${#POS
 (cd "$OUT" && shasum -a 256 layers_dy.rds positions/*.rds long_*.rds > manifest_sha256.txt)
 
 ## 4. plausibility (read this before the sweep output)
-Rscript v2/R/23_rel_face.R "$OUT/long_bc_relyear_fmid.rds" "$OUT/face" "${POS[@]}" 2>&1 | tee -a "$LOG"
+Rscript v2/R/23_rel_face.R "$OUT/long_bc_bon_relyear_fmid.rds" "$OUT/face" "${POS[@]}" 2>&1 | tee -a "$LOG"
 
 ## 5. sweep: every position x every scheme x both year-scale conventions (t as 10_clogit_roles.R; t-1)
 for YS in t tm1; do
   for T in bc bcj bcjs bcd s22; do
     for F in "${POS[@]}"; do
-      Rscript v2/R/22_rel_sweep.R "$OUT/long_${T}_relyear_fmid.rds" "$F" "$OUT/sweep" --yscale=$YS --cores="$CORES" 2>&1 | grep -E "CENSUS|ERROR|validation|Error" | tee -a "$LOG"
+      Rscript v2/R/22_rel_sweep.R "$OUT/long_${T}_bon_relyear_fmid.rds" "$F" "$OUT/sweep" --yscale=$YS --bilateral=$BILAT --cores="$CORES" 2>&1 | grep -E "CENSUS|ERROR|validation|Error" | tee -a "$LOG"
     done
   done
 done
