@@ -4,24 +4,30 @@
 ## Reads the sweep's positions_*.rds files and writes ONE positions file in the format 22_rel_sweep.R reads (key, R, specs).
 ##   --set=noatop  every plausible measure with no ATOP layer (def/off/neu/nonagg/consul), plus the no-ATOP analogue of the pick
 ##                 (W2contig_ptaall|igo+dca+un|pr) first, kept even if it fails plausibility (flag in specs$plausible).
-## Usage: Rscript v2/R/26_rel_subset_positions.R <positions_dir> <selection.rds> <out.rds> --set=noatop
+## Usage: Rscript v2/R/26_rel_subset_positions.R <positions_dir> <selection.rds> <out.rds> --set=noatop|ids [--ids=<file>]
 ## ============================================================================
 suppressMessages(library(data.table))
 set.seed(123)
 args <- commandArgs(trailingOnly = TRUE); stopifnot(length(args) >= 3)
 PDIR <- args[1]; SELF <- args[2]; OUT <- args[3]
 opt <- function(name, default) { a <- grep(paste0("^--", name, "="), args, value = TRUE); if (length(a)) sub(paste0("^--", name, "="), "", a) else default }
-SET <- opt("set", ""); stopifnot(SET == "noatop")
+SET <- opt("set", ""); stopifnot(SET %in% c("noatop", "ids"))
 logf <- function(...) cat(sprintf("[%s] ", format(Sys.time(), "%H:%M:%S")), sprintf(...), "\n", sep = "")
 
 sel <- readRDS(SELF); plaus <- sel$P$spec_id; stopifnot(length(plaus) > 0)
 layers_of <- function(s) sub("^[^|]*\\|([^|]*)\\|.*$", "\\1", s)
 ATOP <- "(^|\\+)(def|off|neu|nonagg|consul)(\\+|$)"
 ANALOGUE <- "W2contig_ptaall|igo+dca+un|pr"
-want <- c(ANALOGUE, sort(plaus[!grepl(ATOP, layers_of(plaus))]))
-want <- unique(want)
-stopifnot(!any(grepl(ATOP, layers_of(want))))
-logf("set %s: %d measures (%d plausible; analogue plausible = %s)", SET, length(want), sum(want %in% plaus), ANALOGUE %in% plaus)
+if (SET == "noatop") {
+  want <- c(ANALOGUE, sort(plaus[!grepl(ATOP, layers_of(plaus))]))
+  want <- unique(want)
+  stopifnot(!any(grepl(ATOP, layers_of(want))))
+  logf("set %s: %d measures (%d plausible; analogue plausible = %s)", SET, length(want), sum(want %in% plaus), ANALOGUE %in% plaus)
+} else {
+  ## --set=ids --ids=<file>: exactly the listed spec ids, in file order (e.g. the Phase A pick + 200 sample rebuilt from new positions files)
+  want <- readLines(opt("ids", "")); want <- want[nzchar(want)]; stopifnot(length(want) > 0, !anyDuplicated(want))
+  logf("set ids: %d measures (%d plausible under %s)", length(want), sum(want %in% plaus), basename(SELF))
+}
 
 files <- list.files(PDIR, pattern = "^positions_.*\\.rds$", full.names = TRUE); stopifnot(length(files) > 0)
 key <- NULL; cols <- list(); specs <- list()

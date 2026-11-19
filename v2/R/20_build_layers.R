@@ -80,22 +80,23 @@ dip <- read.csv(file.path(NETDIR, "dipl_dyad.csv")) |>
   group_by(ccode1, ccode2, year) |> summarise(dipl = max(dipl), .groups = "drop")
 waves <- sort(unique(dip$year))
 stopifnot(all(dip$dipl %in% 0:1))
-wave_of <- function(y) waves[pmax(1L, findInterval(y, waves))]   # 1816 -> 1817 wave (index 0 would be silently dropped)
+## PI 2026-11-19 (GPT full audit P1-4): NO future information. A dyad-year takes the latest wave AT OR BEFORE its year; years before the
+## first wave have no source (structural 0, like DCA before 1980), and a dyad with an endpoint absent from its source wave (a state that
+## entered after that wave) is 0 until the next wave is observed. The earlier next-wave fill and the 1816 -> 1817 assignment are removed.
+wave_of <- function(y) { i <- findInterval(y, waves); ifelse(i >= 1L, waves[pmax(i, 1L)], NA_integer_) }
 dy <- dy |> mutate(dipl_src = wave_of(year))
-stopifnot(!anyNA(dy$dipl_src), all(dy$dipl_src <= pmax(dy$year, min(waves))), all(dy$year - dy$dipl_src < 10))   # checked before the next-wave fix below
-## Review fix (P2-10): a state not yet in the system at its source wave has no row there (false zero); such dyads take the NEXT wave
-## "absent" = not a COW system member in the source-wave year (entered later); members merely uncoded in a wave keep their 0
+stopifnot(all(is.na(dy$dipl_src) | dy$dipl_src <= dy$year), all(is.na(dy$dipl_src) == (dy$year < min(waves))))
 in_wave <- bind_rows(dy |> distinct(ccode = ccode1, year), dy |> distinct(ccode = ccode2, year)) |> distinct() |> mutate(k = paste(ccode, year))
-next_wave <- function(y) { i <- findInterval(y, waves) + 1L; ifelse(i <= length(waves), waves[pmin(i, length(waves))], NA_integer_) }
-absent <- !(paste(dy$ccode1, dy$dipl_src) %in% in_wave$k) | !(paste(dy$ccode2, dy$dipl_src) %in% in_wave$k)
-nw <- next_wave(dy$year)
-dy$dipl_src[absent & !is.na(nw)] <- nw[absent & !is.na(nw)]
-logf("dipl: %d dyad-years with an endpoint absent from its source wave moved to the next wave (%d left at a wave they are absent from)",
-     sum(absent & !is.na(nw)), sum(absent & is.na(nw)))
+absent <- !is.na(dy$dipl_src) & (!(paste(dy$ccode1, dy$dipl_src) %in% in_wave$k) | !(paste(dy$ccode2, dy$dipl_src) %in% in_wave$k))
+logf("dipl: dyad-years before the first wave (structural 0) %d; with an endpoint absent from its source wave (0 until observed, no future fill) %d",
+     sum(is.na(dy$dipl_src)), sum(absent))
 dy <- dy |>
   left_join(dip |> rename(dipl_src = year), by = c("ccode1", "ccode2", "dipl_src")) |>
   mutate(dipl = coalesce(dipl, 0L))
-logf("dipl: waves %s; source wave from %d years before to %d years after", paste(range(waves), collapse = "-"), max(dy$year - dy$dipl_src), max(dy$dipl_src - dy$year))
+dy$dipl[absent] <- 0L
+stopifnot(!anyNA(dy$dipl))
+logf("dipl: waves %s; source wave up to %d years before the dyad-year; never after", paste(range(waves), collapse = "-"), max(dy$year - dy$dipl_src, na.rm = TRUE))
+dy$dipl_src <- NULL
 
 ## ---- 4. DESTA PTAs in force ---------------------------------------------------
 load(file.path(NETDIR, "destaRaw.rda"))   # object `desta`
