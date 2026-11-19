@@ -33,7 +33,8 @@ opt <- function(name, default) { a <- grep(paste0("^--", name, "="), args, value
 CORES <- as.integer(opt("cores", "1")); MAX_SPECS <- as.integer(opt("max_specs", "0"))
 YSCALE <- opt("yscale", "t"); stopifnot(YSCALE %in% c("t", "tm1"))
 POS_LAG <- as.integer(opt("pos_lag", "1")); stopifnot(POS_LAG >= 1L)     # PI 2026-11-18: positions at t-L (punishment-vs-selection check)
-DECOMP <- as.integer(opt("decomp", "0")); stopifnot(DECOMP %in% c(0L, 5L, 10L))   # >0: dR = long-run baseline gap, plus type-specific recent change   # PI 2026-11-18: both conventions (scale from year t, as 10_clogit_roles.R, or t-1, the positions' year)
+DECOMP <- as.integer(opt("decomp", "0")); stopifnot(DECOMP %in% c(0L, 5L, 10L))   # >0: dR = long-run baseline gap, plus type-specific recent change
+SAMPLE_LAG <- as.integer(opt("sample_lag", "0")); stopifnot(SAMPLE_LAG >= 0L)   # review P2-5: restrict to the strata / alternatives available at t-SAMPLE_LAG (comparison sample for pos_lag)
 dir.create(OUT_DIR, showWarnings = FALSE, recursive = TRUE)
 logf <- function(...) cat(sprintf("[%s] ", format(Sys.time(), "%H:%M:%S")), sprintf(...), "\n", sep = "")
 logf("R %s | survival %s | cores %d", getRversion(), packageVersion("survival"), CORES)
@@ -51,13 +52,19 @@ gap_scale <- function(v, yr) {
 dump <- readRDS(DUMP); D <- dump$D; ROLES <- dump$roles; Z_cols <- dump$Z_cols; G <- length(ROLES)
 stopifnot(all(c("ev_id", "chosen", "type", "w", "init", "disp", "init_disp", "dM", "dR", "c1", "c2", "yr", Z_cols) %in% names(D)),
           all(D$type %in% 0:(G - 1L)), all(tapply(D$chosen, D$ev_id, sum) == 1L))
-SCHEME <- paste0(dump$types, if (POS_LAG > 1L) paste0("_lag", POS_LAG) else "", if (DECOMP > 0L) paste0("_decomp", DECOMP) else "", if (dump$rel_scale == "year") paste0("_relyear", if (YSCALE == "tm1") "tm1" else "") else "", if (isTRUE(dump$unit_weights)) "_uw" else "", "_", dump$sample)
+SCHEME <- paste0(dump$types, if (SAMPLE_LAG > 0L) paste0("_samp", SAMPLE_LAG) else "", if (POS_LAG > 1L) paste0("_lag", POS_LAG) else "", if (DECOMP > 0L) paste0("_decomp", DECOMP) else "", if (dump$rel_scale == "year") paste0("_relyear", if (YSCALE == "tm1") "tm1" else "") else "", if (isTRUE(dump$unit_weights)) "_uw" else "", "_", dump$sample)
 if (YSCALE == "tm1" && dump$rel_scale != "year") stop("--yscale=tm1 needs a dump with rel_scale = year")
 logf("dump %s: scheme %s, %d rows, %d strata, types %s, rel_scale %s, commit %s", basename(DUMP), SCHEME, nrow(D), length(unique(D$ev_id)),
      paste(ROLES, collapse = "/"), dump$rel_scale, dump$git_commit)
 P <- readRDS(POSF); key <- P$key; Rm <- P$R; specs <- P$specs
 stopifnot(identical(colnames(Rm), specs$spec_id), nrow(key) == nrow(Rm), !anyDuplicated(key[, c("ccode", "year")]))
 kidx <- setNames(seq_len(nrow(key)), paste(key$ccode, key$year))
+if (SAMPLE_LAG > 0L) {
+  mi <- is.na(kidx[paste(D$c1, D$yr - SAMPLE_LAG)]); mj <- is.na(kidx[paste(D$c2, D$yr - SAMPLE_LAG)])
+  bad <- unique(D$ev_id[(mi | mj) & (D$chosen == 1L | mi)]); keep <- !(mi | mj) & !(D$ev_id %in% bad)
+  logf("sample_lag = %d: restricted to the t-%d sample (dropped %d strata, %d other alternatives); positions still at t-%d", SAMPLE_LAG, SAMPLE_LAG, length(bad), sum((mi | mj) & !(D$ev_id %in% bad)), POS_LAG)
+  D <- D[keep, ]
+}
 i_row <- kidx[paste(D$c1, D$yr - POS_LAG)]; j_row <- kidx[paste(D$c2, D$yr - POS_LAG)]
 if (POS_LAG > 1L) {   # states / years without a position at t-L: drop those alternatives, and the whole stratum if the chosen target or initiator lacks one
   miss <- is.na(i_row) | is.na(j_row)
@@ -68,7 +75,7 @@ if (POS_LAG > 1L) {   # states / years without a position at t-L: drop those alt
   D <- D[keep, ]; i_row <- i_row[keep]; j_row <- j_row[keep]
   stopifnot(all(tapply(D$chosen, D$ev_id, sum) == 1L))
 }
-if (anyNA(i_row) || anyNA(j_row)) stop(sprintf("positions missing at t-1 for %d initiator / %d target rows", sum(is.na(i_row)), sum(is.na(j_row))))
+if (anyNA(i_row) || anyNA(j_row)) stop(sprintf("positions missing at t-%d for %d initiator / %d target rows", POS_LAG, sum(is.na(i_row)), sum(is.na(j_row))))
 yr_ev <- as.character(D$yr)
 key_years <- split(seq_len(nrow(key)), key$year)
 stopifnot(all(unique(c(yr_ev, as.character(D$yr - POS_LAG))) %in% names(key_years)))
@@ -80,20 +87,28 @@ used_years <- used_years[used_years >= min(key$year)]
 ## DECOMP: for key row (c, y), the indices of the same state's rows in years y-DECOMP+1..y (its long-run baseline window)
 if (DECOMP > 0L) {
   base_idx <- lapply(seq_len(nrow(key)), function(k) { v <- kidx[paste(key$ccode[k], (key$year[k] - DECOMP + 1L):key$year[k])]; v[!is.na(v)] })
-  rbase <- function(R) vapply(base_idx, function(v) mean(R[v]), 0)
+  ## review P1-2: positions are centred within year before averaging (raw log PageRank drifts over time, so an uncentred baseline of a young
+  ## state is mechanically different); a target or initiator with fewer than DECOMP years gets the indicator decomp_short (in Z)
+  yr_of_key <- split(seq_len(nrow(key)), key$year)
+  centre <- function(R) { out <- R; for (ix in yr_of_key) out[ix] <- R[ix] - mean(R[ix]); out }
+  rbase <- function(Rc) vapply(base_idx, function(v) mean(Rc[v]), 0)
+  short_key <- vapply(base_idx, length, 0L) < DECOMP
+  D$decomp_short <- as.numeric(short_key[j_row]) - as.numeric(short_key[i_row])   # target short minus initiator short (initiator constant within stratum)
+  Z_cols <- c(Z_cols, "decomp_short")
+  logf("decomp = %d: rows whose target has a short baseline window %.3f", DECOMP, mean(short_key[j_row]))
 }
 make_dR <- function(R) {                                          # R: position per key row
   sds <- vapply(key_years[as.character(used_years)], function(ix) sd(R[ix]), 0)
   if (any(sds < 1e-8)) stop(sprintf("position constant in event-used year(s) %s", paste(used_years[sds < 1e-8], collapse = " ")))
-  if (DECOMP > 0L) { Rb_ <- rbase(R); num <- Rb_[i_row] - Rb_[j_row]; numc <- (R[i_row] - Rb_[i_row]) - (R[j_row] - Rb_[j_row]) } else num <- R[i_row] - R[j_row]
+  if (DECOMP > 0L) { Rc_ <- centre(R); Rb_ <- rbase(Rc_); num <- Rb_[i_row] - Rb_[j_row]; numc <- (Rc_[i_row] - Rb_[i_row]) - (Rc_[j_row] - Rb_[j_row]) } else num <- R[i_row] - R[j_row]
   if (dump$rel_scale == "year") {
-    sc_yr <- if (YSCALE == "t") yr_ev else as.character(D$yr - POS_LAG)
+    sc_yr <- if (YSCALE == "t" && POS_LAG == 1L) yr_ev else as.character(D$yr - POS_LAG)   # review P2-4: with a lag, scale by the positions' own year
     ev_years <- unique(sc_yr)
     ys <- vapply(key_years[ev_years], function(ix) gap_scale(R[ix], rep(1L, length(ix))), 0)
     stopifnot(all(ys > 1e-8))
     sc <- ys[sc_yr]
   } else sc <- gap_scale(R, key$year)
-  if (DECOMP > 0L) list(dR = num / sc, dRc = numc / sc) else num / sc
+  if (DECOMP > 0L) { dRc <- numc / sc; list(dR = num / sc, dRc = dRc / sd(dRc)) } else num / sc   # review P2-6: dRc per SD of the change gap
 }
 
 ## ---- 1. model machinery (as 10_clogit_roles.R section 4) ----------------------------------------------------------
@@ -191,9 +206,9 @@ if (POS_LAG > 1L || DECOMP > 0L) logf("validation skipped (pos_lag %d, decomp %d
 ## the key table (COW state-years) and sy_positions should hold the same state-years; differences change the year scale and are reported
 n_key_only <- sum(is.na(Rb)); n_pos_only <- sum(!paste(posy$ccode, posy$year) %in% paste(key$ccode, key$year))
 logf("state-years in the measure key but not in sy_positions %d; in sy_positions but not in the key %d (year scales use each measure's own key)", n_key_only, n_pos_only)
-if (YSCALE == "tm1") {   # validation above is for the dumped (year t) convention; the BASELINE row uses this run's convention
+if (YSCALE == "tm1" || POS_LAG > 1L) {   # validation above is for the dumped (year t) convention; the BASELINE row uses this run's convention (scale year = positions' year)
   ysb1 <- vapply(split(posy$R_pr, posy$year), function(v) gap_scale(v, rep(1L, length(v))), 0)
-  dRb <- (Rb[i_row] - Rb[j_row]) / ysb1[as.character(D$yr - 1L)]
+  dRb <- (Rb[i_row] - Rb[j_row]) / ysb1[as.character(D$yr - POS_LAG)]
   logf("yscale = tm1: BASELINE rebuilt with the year t-1 scale (correlation with the dumped gap %.4f)", cor(dRb, D$dR))
 }
 base_rows <- run_spec("BASELINE|igo_pagerank_build|pr", dRb)
