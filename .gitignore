@@ -5,3 +5,5 @@ output_test/
 logs/
 output_test*/
 stan/*.rds
+output_init/
+output_*/
