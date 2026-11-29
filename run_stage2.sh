@@ -101,9 +101,9 @@ fi
 
 ## ---- 4. layer 2: bootstrapped cells ----
 if has 4; then
-  [ -s $S2/boot/cells.csv ] || runR "wrote|Error" R/s2_06_pick_boot_cells.R --posdir=$POSD --main_spec="$MAIN_SPEC" --main_window=$WINDOW_MAIN --windows="$WINDOWS" \
-    --b_main=$B_MAIN --b_cell=$B_CELL --out=$S2/boot/cells.csv || die "cell list failed"
-  runR "draws ok|census|INVALID|SKIPPED|S2_BOOT_DONE|S2_BOOT_GAPS|Error" R/s2_07_boot_cells.R --cells=$S2/boot/cells.csv --posdir=$POSD --builds_root=$S2/builds --dumps_dir=$O/dumps \
+  [ -s $S2/boot_cells.csv ] || runR "wrote|Error" R/s2_06_pick_boot_cells.R --posdir=$POSD --main_spec="$MAIN_SPEC" --main_window=$WINDOW_MAIN --windows="$WINDOWS" \
+    --b_main=$B_MAIN --b_cell=$B_CELL --out=$S2/boot_cells.csv || die "cell list failed"
+  runR "draws ok|census|INVALID|SKIPPED|S2_BOOT_DONE|S2_BOOT_GAPS|Error" R/s2_07_boot_cells.R --cells=$S2/boot_cells.csv --posdir=$POSD --builds_root=$S2/builds --dumps_dir=$O/dumps \
     --edges_dir=$S2/edges --out=$S2/boot --cores=$CORES && rc=0 || rc=$?; gap $rc bootstrap
   say "4 layer 2 done"
 fi
