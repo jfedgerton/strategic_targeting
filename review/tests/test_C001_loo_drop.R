@@ -2,7 +2,7 @@
 ## dispnums (";"-separated source disputes) contains d, not only events with disp == d; n_ev_dropped must count with the same rule.
 ## Run from the repo root: Rscript review/tests/test_C001_loo_drop.R
 ## The expected answers are written out by hand for a synthetic D; the code under test is only the helper loo_hits() taken from
-## R/loo_theta.R (parsed, not run) plus a static check that the leave-out step uses it for both the refit sample and n_ev_dropped.
+## R/loo_theta.R (parsed, not run); since P-001 also drop_sets() / refit_of(), which must apply the same rule to the refit sample and n_ev_dropped.
 suppressPackageStartupMessages(library(data.table))
 f <- "R/loo_theta.R"; if (!file.exists(f)) stop("run from the repo root (", f, " not found)")
 ex <- parse(f, keep.source = FALSE)
@@ -26,10 +26,19 @@ for (d in names(truth)) {
 ## missing dispnums must fail loudly (not fall back to disp)
 if (!inherits(tryCatch(loo_hits(D[, !"dispnums"], 7L), error = function(e) e), "error")) { cat("FAIL: loo_hits does not stop when dispnums is missing\n"); ok <- FALSE }
 
-## static: the leave-out step uses loo_hits for the refit sample AND for n_ev_dropped (both branches), and no longer uses disp == d / disp != d
+## P-001 rewrite: the leave-out step now uses drop_sets() (dispnums rule + escalation-only links) for the drop set, refit_of() for the refit
+## sample, and n_ev_dropped = length(drop set). Check those helpers against the same hand-written truth (no escalation links here).
 src <- readLines(f)
 if (any(grepl("disp\\s*[!=]=\\s*d\\b", src))) { cat("FAIL: R/loo_theta.R still selects own-dispute events by `disp == d` / `disp != d`\n"); ok <- FALSE }
-if (!any(grepl("D\\[\\s*!\\s*h\\s*\\]|D\\[\\s*!loo_hits\\(D,\\s*d\\)\\s*\\]", src))) { cat("FAIL: refit sample is not D[!loo_hits(D, d)]\n"); ok <- FALSE }
-if (sum(lengths(regmatches(src, gregexpr("n_ev_dropped\\s*=\\s*uniqueN\\(D\\[(loo_hits\\(D,\\s*d\\)|h),\\s*ev_id\\]\\)", src)))) < 2L) { cat("FAIL: n_ev_dropped does not count with loo_hits in both the success and the error branch\n"); ok <- FALSE }
+H2 <- new.env(); defd <- vapply(ex, function(e) if (is.call(e) && identical(e[[1]], as.name("<-")) && is.name(e[[2]])) as.character(e[[2]]) else "", "")
+for (n in c("parse_dn", "drop_sets", "refit_of")) { if (!n %in% defd) stop("FAIL: R/loo_theta.R defines no ", n); eval(ex[[which(defd == n)[1]]], H2) }
+CH <- unique(D[, .(ev_id, c2 = as.character(ev_id), dispnums)]); CH[, dl := H2$parse_dn(dispnums)]
+dr <- H2$drop_sets(CH, as.integer(names(truth)), data.table(ev_id = integer(0), dispnum = integer(0)))
+for (d in names(truth)) {
+  if (!identical(dr[[d]], truth[[d]])) { cat(sprintf("FAIL d = %s: drop_sets gives ev %s, expected %s\n", d, paste(dr[[d]], collapse = ","), paste(truth[[d]], collapse = ","))); ok <- FALSE }
+  Rr <- H2$refit_of(dr[[d]], D, CH, function(Dx) sort(unique(Dx$ev_id)))   # stub fit: returns the events it was given
+  if (!identical(Rr$e, setdiff(1:4, truth[[d]]))) { cat("FAIL d =", d, ": refit sample is not D minus the drop set\n"); ok <- FALSE }
+}
+if (!any(grepl("n_ev_dropped = length(de)", src, fixed = TRUE))) { cat("FAIL: n_ev_dropped is not the size of the drop set\n"); ok <- FALSE }
 if (!ok) stop("test_C001_loo_drop: FAILED")
 cat("test_C001_loo_drop: PASS\n")
