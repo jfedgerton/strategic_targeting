@@ -54,3 +54,27 @@ All other disputes have a change of 0.
   - All 7 match the old (HEAD) SIG.
   - All 7 are **rejected** under the new SIG.
 - The next `run_paper.sh` step 8 will recompute all draws, which takes over an hour. The PST stamp also changes because it hashes `R/permutation.R`. The cache files themselves were not modified.
+
+## P-001: revised leave-own-dispute-out check (R/loo_theta.R rewritten; fix/2026-12-09-b)
+Arguments as for C-001 above, plus `--cell_dir=output_init/paper/main_table/boot/m_fmid` (F511 and draw checks). All runs below went to scratch only (`/private/tmp/claude-501/s/136337448265/scratchpad/loo_v2_smoke/`), with nothing written to output_init/. Point mode took 5.6 min on 16 cores (493 refits, 0 errors).
+
+**Before → after.** Before is the old design, `review/post_fix_outputs/loo_theta/`: the REP rebuilt per refit, the 27 lost-repeat disputes dropped (484 disputes), no guards. After is the new design: the main pipeline is unchanged and only the robustness check changes.
+
+| quantity | full (511), old | loo (484), old | F511 | L511 FIX-ANCH | L511a REB-3B | F457 | L457 | L457pc | F544 | L544 | L6_511 | L6_457 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| A:theta | -0.8926 | -0.8647 | -0.8926 | -0.8231 | -0.8464 | -0.9359 | -0.8918 | -0.8914 | -0.9216 | -0.8677 | -0.8197 | -0.8877 |
+| B:theta | -0.4350 | -0.3529 | -0.4350 | -0.4071 | -0.3444 | -0.3468 | -0.3143 | -0.3144 | -0.4279 | -0.4192 | -0.4240 | -0.3454 |
+| O:theta | 0.4588 | -0.1578 | 0.4588 | -0.1556 | -0.0781 | 0.0459 | -0.1652 | -0.1630 | 0.5024 | -0.1803 | -0.2046 | -0.2299 |
+
+- **F511** reproduces the main point fit (`point.csv`) to 6e-16. **L511a** reproduces the scratch prototype (A −0.846, B −0.344, O −0.078).
+- **Groups:** no_s1_events 27, lost_repeat 27 (1 unidentified target in 1 dispute), informative 457. The 33 not_joint disputes enter only the 544 rows.
+- **L0:** 6 chosen events are linked to 6 disputes only through escalation rows. None of them is in the 511, so the drop sets are unchanged.
+- **Guards:** A1(i) 0 mismatches of 511; A1(ii) 0 originator zero-drop disputes, zero-drop share 5.3%; A1(iii) 0 of 457 non-moving disputes.
+- **Informative disputes:** mean loo − full bbar −0.178, 98.9% lowered. FIX-ANCH = anchored REB-3B on all 457. 0 clips bind.
+- **L3:** the level-shift component L457pc − L457 is A 0.0004, B −0.0001, O 0.0022. Each is below 0.25 × the main-table bootstrap SE (0.054 / 0.036 / 0.081), so the check passes.
+- **L6 narrow:** 14 extra events in 9 disputes. Recomputed groups: 456 informative, 28 lost_repeat.
+- **L8:** the O:theta gap F511 − L511 is 0.614. The summed single-dispute stage-2 influence is 0.368 (share 0.60) for the 27 lost_repeat disputes and 0.116 (0.19) for the 3 disputes with sibling-MID originators.
+- **Placebo smoke test (2 + 2 reps only, not for inference):** 509 distinct placebo refits in 3.7 min, 0 errors. L4 exact match on choices removed 93.9%. L7 exact match 98.9%, mean bbar shift ≤ 0.0011.
+- **Boot, 1 draw:** full-511 theta equals main-table draw 1 (`output_init/paper/main_table/boot/m_fmid/draws_001.rds`, element 1) to 1.1e-15. The draw took 371 s on 16 cores, with 0 refit failures.
+- **N:** the main sample and estimates are unchanged. The loo comparison now keeps all 511 disputes instead of 484.
+- Boot pilot (1 draw, --pilot=1): 312 s, 0 refit failures, per-worker RSS 1208 MB, projected 43 h for B = 500 on 16 cores.
