@@ -23,7 +23,9 @@ say <- function(...) cat(sprintf("[%s] %s\n", format(Sys.time(), "%H:%M:%S"), sp
 B <- s2_base(BUILD); W_REF <- B$window; dump <- readRDS(DUMPF)
 pz <- readRDS(POSF); key <- as.data.table(pz$key); stopifnot(SPEC %in% colnames(pz$R)); R <- pz$R[, SPEC]
 X <- s2_prepare(B, key, R, s2_spec_edges("core", SPEC, EDIR)); D <- s1_prepare(dump, key, R)
-stopifnot("disp" %in% names(D), "dispnum" %in% names(X), "dispnum" %in% names(B$TS))
+stopifnot("disp" %in% names(D), "dispnums" %in% names(D), "dispnum" %in% names(X), "dispnum" %in% names(B$TS))
+## C-001: an event is dispute d's own if d is any of its source disputes (dispnums, ";"-separated; disp is only the primary one), as 09_influence.R drop_ev
+loo_hits <- function(D, d) { if (!"dispnums" %in% names(D)) stop("stage-1 dump has no dispnums"); vapply(strsplit(D$dispnums, ";", fixed = TRUE), function(x) as.character(d) %in% x, TRUE) }
 
 ## ---- 2. b from a stage-1 FE fit on a set of events (the joint_fe_cell rules: repeat targets, centred, clipped) ----
 b_from <- function(Dx) {
@@ -44,9 +46,9 @@ DISP_LOO <- if (NTEST > 0L) head(DISP, NTEST) else DISP
 ## ---- 4. leave-own-dispute-out bbar (one stage-1 refit per dispute) ----
 t1 <- Sys.time()
 L <- mclapply(DISP_LOO, function(d) tryCatch({
-  Dd <- D[disp != d]; stopifnot(nrow(Dd) < nrow(D) || !(d %in% D$disp))
-  data.table(dispnum = d, bbar_loo = bbar_of(b_from(Dd), d), n_ev_dropped = uniqueN(D[disp == d, ev_id]), err = NA_character_)
-}, error = function(e) data.table(dispnum = d, bbar_loo = NA_real_, n_ev_dropped = uniqueN(D[disp == d, ev_id]), err = conditionMessage(e))),
+  h <- loo_hits(D, d); Dd <- D[!h]; stopifnot(nrow(Dd) < nrow(D) || !any(h))
+  data.table(dispnum = d, bbar_loo = bbar_of(b_from(Dd), d), n_ev_dropped = uniqueN(D[h, ev_id]), err = NA_character_)
+}, error = function(e) data.table(dispnum = d, bbar_loo = NA_real_, n_ev_dropped = uniqueN(D[loo_hits(D, d), ev_id]), err = conditionMessage(e))),
 mc.cores = CORES, mc.preschedule = FALSE)
 say("leave-out refits took %.1f min", as.numeric(difftime(Sys.time(), t1, units = "mins")))
 LB <- rbindlist(L); LB <- merge(LB, BF[, .(dispnum, bbar_full = bbar)], by = "dispnum", all.x = TRUE)

@@ -1,0 +1,9 @@
+# Fixer notes, fix/2026-12-09 (C-001, C-003)
+
+## Noticed, not fixed
+- **C-002 guard (loo_theta.R, leave-out step).** The guard is now `stopifnot(nrow(Dd) < nrow(D) || !any(h))`, restated in terms of the new dispnums rule (`h = loo_hits(D, d)`). It is still always true, as before (C-002, unapproved). With the fix, 27 of the 511 disputes in DISP_LOO still drop zero stage-1 events. They are disputes in the stage-2 joint sample that have no stage-1 event at all, primary or secondary, so for them `bbar_loo` comes from the full fit. A threshold or stop rule is a decision for C-002.
+- **DISP_LOO definition.** `DISP = intersect(BF$dispnum, X$dispnum)`: stage-2 disputes with a finite full-sample bbar (built from `B$TS`), not disputes taken from the stage-1 dump. On the real w1 fmid data: 484 of 511 are a primary `disp` in D, 0 appear only as a secondary source in `dispnums`, and 27 have no stage-1 events. The dump has 16 disputes that appear only as secondary sources, and none of them is in DISP_LOO. The set was not changed.
+- **C-004 (run_paper.sh:152).** The PST stamp still leaves out `$MAIN_SPEC`. This fix does change `R/permutation.R`, so PST changes too and the next step 8 will rerun anyway.
+- **C-003 side effect.** `s2_build_files(BUILD)` hashes every `.rds` in the build folder, including files `s2_base` does not read (`s2_disputes.rds`, `s2_monthly_w1.rds`, `s2_participant_spells.rds`, `s2_opp_control_variants.rds`, `s2_surface_variants.rds`). This was the helper the finding suggested. It errs toward recomputing, never toward reusing a stale cache.
+- **C-003 side effect.** `R/lib/grid.R` is sourced only for grid specs (`G*`, via `s2_spec_edges`). It is hashed for every spec, so an edit to grid.R also invalidates caches for book-measure runs. This is conservative.
+- C-005 to C-012 were not touched.
