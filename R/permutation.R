@@ -27,7 +27,7 @@ pz <- readRDS(POSF); key <- as.data.table(pz$key); stopifnot(SPEC %in% colnames(
 X <- s2_prepare(B, key, R, s2_spec_edges("core", SPEC, EDIR)); D <- s1_prepare(dump, key, R)
 ref_order <- names(sort(table(D[chosen == 1L, c2]), decreasing = TRUE))
 stopifnot(all(c("tie_sum_A", "tie_sum_B") %in% names(X)), all(c("dR", "dM", "ev_id", "type") %in% names(D)))
-SIG <- paste(tools::md5sum(c(DUMPF, POSF, file.path(BUILD, "s2_meta.rds"), "R/permutation.R", "R/lib/s2.R", "R/lib/s2_fit.R", "R/lib/s2_cell.R"))[], collapse = ",")
+SIG <- paste(c(SPEC, tools::md5sum(c(DUMPF, POSF, s2_edge_file(SPEC, EDIR), s2_build_files(BUILD, "b"), "R/permutation.R", "R/lib/s2.R", "R/lib/s2_fit.R", "R/lib/s2_cell.R", "R/lib/sry.R", "R/lib/grid.R"))), collapse = ",")   # C-003: spec, its edge file, every build file, all lib code
 
 ## ---- 2. helpers ----
 s1_redo <- function(Dx) { Dx[, `:=`(dR2 = dR^2, dMR = dM * dR)]   # rebuild the role-specific relational terms after dR changes
