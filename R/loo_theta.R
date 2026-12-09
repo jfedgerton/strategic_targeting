@@ -29,6 +29,10 @@
 ## Usage: Rscript R/loo_theta.R --build=DIR --dump=FILE --positions=FILE --spec=ID --edges_dir=DIR --out=DIR [--mode=point|placebo|boot]
 ##        [--events=data_entry/events.rds] [--cores=8] [--cell_dir=DIR main-table boot cell, for the F511 / draw checks and bootstrap SEs]
 ##        [--n_test=k sandbox: refits only for the first k disputes that drop events] [--reps4=40] [--reps7=20] [--B=500] [--pilot=k]
+##        [--draws=i,j,... boot debug only: run just these draws (each <= the pilot / B limit); refused if --out holds a checkpoint and --pilot is not set]
+## N-007 (boot mode only): an invalid leave-out stage-1 refit is retried once (iter.max 100, warm start from the draw's full stage-1 coefficients);
+##   if still invalid, that dispute leaves the full AND loo columns of that draw (paired, N-005). A draw fails only if its full stage-1 fit fails.
+##   Per draw: n_refit_fail_first, n_retry_ok, n_dropped, dropped_disp, n_unpaired, n_disp_<column>; totals in loo_guard_boot.txt and loo_theta_boot.csv.
 suppressPackageStartupMessages({ library(data.table); library(parallel); library(survival) })
 
 ## =========================== helpers (pure; review/tests/test_P001_*.R parse and test them) ===========================
@@ -160,6 +164,76 @@ placebo_matches <- function(own, cand, seed) {
 ## A3: the main-table draws (R/s2_07_boot_cells.R, R/main_table.R): dispute list and shared generator boot_weights() (lib/s2_cell.R, seed 123)
 boot_disp_all <- function(dD, BX) sort(unique(c(as.data.table(dD)$disp, BX$dispnum)))
 loo_weights <- function(disp_all, B) boot_weights(disp_all, B)
+## ---- N-007 (decision: option 1, user 2026-12-09; resolves N-005), boot mode only ----
+## warm start: full-fit coefficients matched by name onto the leave-out fit's coefficient names; names without a full-fit value get 0
+warm_init <- function(nm, c0) { v <- setNames(numeric(length(nm)), nm); h <- intersect(nm, names(c0)); v[h] <- c0[h]; v }
+## the stage-1 target-FE fit of R/lib/s2_cell.R s1_fit_fe (same rows, formula, FE levels, weights, validity policy), with the iteration limit
+## and the start as arguments. iter_max = 50 and init = NULL reproduce s1_fit_fe exactly (review/tests/test_N007_boot_refits.R (d)).
+s1_fit_fe_iter <- function(D, dump, ref_order, iter_max = 50L, init = NULL) {
+  tgb <- unique(D[chosen == 1L, c2]); dd <- D[c2 %in% tgb]; dd <- dd[dd[, .(k = .N), by = ev_id][k > 1L], on = "ev_id"]
+  dd[, tfe := droplevels(factor(as.character(c2), levels = intersect(ref_order, as.character(tgb))))]
+  f <- as.formula(paste("Surv(rep(1, nrow(dd)), chosen) ~", paste(c(s1_terms(dump), dump$Z_cols, "tfe"), collapse = " + "), "+ strata(ev_id)"))
+  ini <- NULL
+  if (!is.null(init)) {   # coefficient names of this fit (a 0-iteration fit, used only for its names)
+    nm <- names(coef(suppressWarnings(coxph(f, data = dd, weights = w, method = "breslow", control = coxph.control(iter.max = 0L)))))
+    ini <- warm_init(nm, init) }
+  w_ <- character(0)
+  m <- withCallingHandlers(if (is.null(ini)) coxph(f, data = dd, weights = w, method = "breslow", control = coxph.control(iter.max = iter_max))   # init = NULL is not 'missing' in coxph
+                           else coxph(f, data = dd, weights = w, method = "breslow", init = ini, control = coxph.control(iter.max = iter_max)),
+                           warning = function(e) { w_ <<- c(w_, conditionMessage(e)); invokeRestart("muffleWarning") })
+  bad <- c(if (any(grepl("converge|infinite|singular", w_, ignore.case = TRUE))) paste(unique(sub(" variable.*$", "", w_)), collapse = " | "),
+           if (!all(is.finite(coef(m)))) "non-finite coefficients", if (m$iter >= iter_max) "iteration limit")
+  if (length(bad)) stop("stage-1 fit invalid: ", paste(bad, collapse = "; "))
+  list(m = m, dd = dd, warnings = w_)
+}
+## one leave-out refit in a bootstrap draw: first attempt with fit1; if its stage-1 fit fails, one retry with fit2 (more iterations, warm start);
+## status ok / retried_ok / dropped. A failure outside the stage-1 fit (alignment) is not retried and drops the dispute.
+boot_refit <- function(ids, Td, Dx, bst, fit1, fit2, CH, REP) {
+  s1f <- function(ff) function(Dz) tryCatch(ff(Dz), error = function(e) stop(structure(class = c("s1_fail", "error", "condition"), list(message = conditionMessage(e), call = NULL))))
+  job <- function(ff) tryCatch({ R <- refit_of(ids, Dx, CH, s1f(ff)); list(bbar = align_of(R, Td, REP, bst)$bbar_fixanch, err = NA_character_, s1 = FALSE) },
+                               s1_fail = function(e) list(bbar = NA_real_, err = conditionMessage(e), s1 = TRUE),
+                               error = function(e) list(bbar = NA_real_, err = conditionMessage(e), s1 = FALSE))
+  r1 <- job(fit1); if (is.na(r1$err)) return(list(status = "ok", bbar = r1$bbar, err1 = NA_character_, err2 = NA_character_))
+  if (!r1$s1) return(list(status = "dropped", bbar = NA_real_, err1 = r1$err, err2 = "no retry (not a stage-1 fit failure)"))
+  r2 <- job(fit2)
+  if (is.na(r2$err)) list(status = "retried_ok", bbar = r2$bbar, err1 = r1$err, err2 = NA_character_) else list(status = "dropped", bbar = NA_real_, err1 = r1$err, err2 = r2$err)
+}
+## paired columns of a draw: dropped disputes and any dispute without a finite bbar in both columns leave the full AND loo columns (N-005)
+boot_pair <- function(bbf, RR, INF) {
+  st <- vapply(RR, function(x) x$status, ""); d <- vapply(RR, function(x) as.integer(x$d), 0L); dropped <- sort(d[st == "dropped"])
+  bbl <- copy(bbf); kp <- st != "dropped"; v <- setNames(vapply(RR[kp], function(x) x$bbar, 0), d[kp]); bbl[dispnum %in% d[kp], bbar := v[as.character(dispnum)]]
+  fb <- bbf[is.finite(bbar), dispnum]; lb <- bbl[is.finite(bbar), dispnum]; keep <- setdiff(intersect(fb, lb), dropped)
+  list(cols = list(full511 = bbf[dispnum %in% keep], loo511 = bbl[dispnum %in% keep], full457 = bbf[dispnum %in% keep & dispnum %in% INF], loo457 = bbl[dispnum %in% keep & dispnum %in% INF]),
+       n_first_fail = as.integer(sum(st != "ok")), n_retry_ok = as.integer(sum(st == "retried_ok")), dropped = dropped,
+       n_unpaired = as.integer(length(setdiff(union(fb, lb), intersect(fb, lb)))))   # finite in one column only (dropped rows keep the full value in both)
+}
+## one draw: a failed full stage-1 fit (fit0) fails the draw; otherwise refits (run_refits gets the full fit), pairing, stage-2 fits (fq)
+boot_draw <- function(Db, fit0, run_refits, bbar_full_of, INF, fq) {
+  e0 <- tryCatch(fit0(Db), error = function(e) NULL)
+  if (is.null(e0)) return(list(full_fit_ok = FALSE))
+  RR <- run_refits(e0); P <- boot_pair(bbar_full_of(e0), RR, INF)
+  list(full_fit_ok = TRUE, P = P, vals = lapply(P$cols, fq), RR = RR)
+}
+## the checkpoint row of a draw
+boot_row <- function(b, res, sec, rss_mb, COLS, QL3) {
+  out <- setNames(as.list(rep(NA_real_, length(COLS) * length(QL3))), as.vector(outer(COLS, QL3, paste, sep = ":")))
+  ok <- isTRUE(res$full_fit_ok); P <- res$P
+  if (ok) for (cc in COLS) for (i in seq_along(QL3)) out[[paste(cc, QL3[i], sep = ":")]] <- res$vals[[cc]][i]
+  nd <- setNames(lapply(COLS, function(cc) if (ok) as.integer(uniqueN(P$cols[[cc]]$dispnum)) else NA_integer_), paste0("n_disp_", COLS))
+  c(list(draw = as.integer(b), full_fit_ok = ok, n_refit_fail_first = if (ok) P$n_first_fail else NA_integer_, n_retry_ok = if (ok) P$n_retry_ok else NA_integer_,
+         n_dropped = if (ok) as.integer(length(P$dropped)) else NA_integer_, dropped_disp = if (ok) paste(P$dropped, collapse = ";") else NA_character_,
+         n_unpaired = if (ok) P$n_unpaired else NA_integer_), nd, list(sec = sec, worker_rss_mb = rss_mb), out)
+}
+## totals over draws with a valid full fit; most-dropped disputes by count (ties by dispute number), at most 10
+boot_drop_summary <- function(DR) {
+  ok <- DR[full_fit_ok == TRUE]; ids <- unlist(strsplit(ok$dropped_disp[ok$n_dropped > 0], ";", fixed = TRUE))
+  tb <- if (length(ids)) { t <- data.table(d = as.integer(ids))[, .N, by = d][order(-N, d)]; paste(head(sprintf("%d (%d)", t$d, t$N), 10), collapse = "; ") } else "none"
+  S <- list(n_draws = nrow(DR), n_full_fail = as.integer(sum(!DR$full_fit_ok)), n_first_fail = as.integer(sum(ok$n_refit_fail_first)), n_retry_ok = as.integer(sum(ok$n_retry_ok)),
+            n_dropped = as.integer(sum(ok$n_dropped)), n_draws_drop = as.integer(sum(ok$n_dropped > 0)), max_drop = if (nrow(ok)) as.integer(max(ok$n_dropped)) else 0L, top = tb)
+  S$txt <- sprintf("N-007 leave-out refits over %d draws (%d full-fit failures): %d first-attempt failures, %d rescued by the retry, %d disputes dropped (paired, full and loo) in %d draws, max %d in a draw; most dropped: %s",
+                   S$n_draws, S$n_full_fail, S$n_first_fail, S$n_retry_ok, S$n_dropped, S$n_draws_drop, S$max_drop, S$top)
+  S
+}
 
 ## =========================== setup ===========================
 for (f in c("s2.R", "s2_fit.R", "sry.R", "s2_cell.R")) source(file.path("R/lib", f))
@@ -169,6 +243,7 @@ BUILD <- opt("build"); DUMPF <- opt("dump"); POSF <- opt("positions"); SPEC <- o
 MODE <- opt("mode", "point"); EVF <- opt("events", "data_entry/events.rds"); CELL <- opt("cell_dir")
 CORES <- as.integer(opt("cores", "8")); NTEST <- as.integer(opt("n_test", "0")); REPS4 <- as.integer(opt("reps4", "40")); REPS7 <- as.integer(opt("reps7", "20"))
 BB <- as.integer(opt("B", "500")); PILOT <- as.integer(opt("pilot", "0"))
+DRAWS <- opt("draws"); if (!is.null(DRAWS)) { DRAWS <- as.integer(strsplit(DRAWS, ",", fixed = TRUE)[[1]]); if (MODE != "boot" || anyNA(DRAWS) || any(DRAWS < 1L)) stop("--draws=i,j,... is a boot-mode debug flag with positive draw numbers") }
 stopifnot(!is.null(BUILD), !is.null(DUMPF), !is.null(POSF), !is.null(SPEC), !is.null(EDIR), !is.null(OUT), CORES >= 1L, MODE %in% c("point", "placebo", "boot"),
           file.exists(EVF), BB >= 1L, PILOT >= 0L, REPS4 >= 1L, REPS7 >= 1L)
 dir.create(OUT, showWarnings = FALSE, recursive = TRUE); t0 <- Sys.time()
@@ -394,36 +469,45 @@ if (MODE == "boot") {
     say("resuming: %d draws in %s", nrow(DR), CKF) }
   save_ck <- function() { saveRDS(list(sig = SIGB, rows = DR), paste0(CKF, ".tmp")); if (!file.rename(paste0(CKF, ".tmp"), CKF)) stop("could not write ", CKF) }
   NMAX <- if (PILOT > 0L) min(PILOT, BB) else BB; todo <- setdiff(seq_len(NMAX), DR$draw)
+  if (!is.null(DRAWS)) { if (PILOT == 0L && file.exists(CKF)) stop("--draws is a debug flag: refused for an --out that holds a checkpoint (", CKF, ") unless --pilot is set")
+    if (any(DRAWS > NMAX)) stop("--draws beyond the run's limit of ", NMAX, " draws"); todo <- setdiff(sort(unique(DRAWS)), DR$draw) }
   COLS <- c("full511", "loo511", "full457", "loo457")
   rss_kb <- function() tryCatch(as.numeric(system2("ps", c("-o", "rss=", "-p", Sys.getpid()), stdout = TRUE)), error = function(e) NA_real_, warning = function(w) NA_real_)
   say("bootstrap: B = %d, draws to run now %d (of %d), %d refits per draw, cores %d", BB, length(todo), NMAX, length(REFD), CORES)
+  ## the full stage-1 fit of a draw keeps its coefficients (warm start of the N-007 retry); e is computed exactly as fit_e
+  fit_e_coef <- function(Dx) { s1 <- s1_fit_fe(Dx, dump, ref_order); b1 <- coef(s1$m); be <- b1[grepl("^tfe", names(b1))]; names(be) <- sub("^tfe", "", names(be))
+    list(e = c(setNames(0, levels(s1$dd$tfe)[1]), be), coef = b1) }
+  fit_e_warm <- function(Dx, c0) { s1 <- s1_fit_fe_iter(Dx, dump, ref_order, iter_max = 100L, init = c0); b1 <- coef(s1$m); be <- b1[grepl("^tfe", names(b1))]
+    names(be) <- sub("^tfe", "", names(be)); c(setNames(0, levels(s1$dd$tfe)[1]), be) }
+  fq <- function(bt, m) tryCatch({ b <- s2_est(bt, w = m, vc = FALSE)$f$b; if (!"A:bbar" %in% names(b)) stop("bbar dropped"); unname(b[QN[1:3]]) }, error = function(e) rep(NA_real_, 3))
   draw_one <- function(b) { m <- MM[[b]]; tb <- Sys.time()
-    out <- setNames(as.list(rep(NA_real_, length(COLS) * 3)), as.vector(outer(COLS, QL[1:3], paste, sep = ":")))
     Db <- copy(D); Db[, w := w * m[as.character(disp)]]; Db <- Db[w > 0]   # stage 1 reweighted by the primary dispute, as joint_fe_draw
-    e0 <- tryCatch(fit_e(Db), error = function(e) NULL)
-    nf <- NA_integer_; rss <- NA_real_
-    if (!is.null(e0)) {
-      bs <- bstar_of(e0); bfm <- clip5(bs); bbf <- data.table(dispnum = DISP, bbar = bbar_rule(bfm, DISP))
-      RR <- mclapply(REFD, function(d) { r <- loo_job(drops[[as.character(d)]], TSl[[as.character(d)]], Db, bs); list(d = d, bbar = if (is.na(r$err)) r$bbar_fixanch else NA_real_, err = r$err,
-                                                                                            rss = if (PILOT > 0L) rss_kb() else NA_real_) }, mc.cores = CORES, mc.preschedule = FALSE)
-      okr <- vapply(RR, function(x) is.list(x) && is.na(x$err), TRUE); nf <- sum(!okr); rss <- if (PILOT > 0L) suppressWarnings(max(vapply(RR, function(x) if (is.list(x)) x$rss else NA_real_, 0), na.rm = TRUE)) else NA_real_
-      bbl <- copy(bbf); if (nf == 0L) { v <- setNames(vapply(RR, function(x) x$bbar, 0), REFD); bbl[dispnum %in% REFD, bbar := v[as.character(dispnum)]] }
-      fq <- function(bt) tryCatch({ b <- s2_est(bt, w = m, vc = FALSE)$f$b; if (!"A:bbar" %in% names(b)) stop("bbar dropped"); unname(b[QN[1:3]]) }, error = function(e) rep(NA_real_, 3))
-      vals <- list(full511 = fq(bbf), full457 = fq(bbf[dispnum %in% INF]))
-      if (nf == 0L) { vals$loo511 <- fq(bbl); vals$loo457 <- fq(bbl[dispnum %in% INF]) }   # a draw with any refit failure is a numerical failure for the loo columns
-      for (cc in names(vals)) for (i in 1:3) out[[paste(cc, QL[i], sep = ":")]] <- vals[[cc]][i]
-    }
-    as.data.table(c(list(draw = b, full_fit_ok = !is.null(e0), n_refit_fail = nf, sec = as.numeric(difftime(Sys.time(), tb, units = "secs")), worker_rss_mb = rss / 1024), out)) }
-  for (b in todo) { r <- draw_one(b); DR <- rbind(DR, r, fill = TRUE)
-    say("draw %d: %.0f s, refit failures %s, theta A full/loo %.3f / %.3f%s", b, r$sec, r$n_refit_fail, r[["full511:A:theta"]], r[["loo511:A:theta"]],
-        if (PILOT > 0L) sprintf(", peak worker RSS %.0f MB", r$worker_rss_mb) else "")
+    run_refits <- function(e0) { bs <- bstar_of(e0$e)
+      RR <- mclapply(REFD, function(d) { dc <- as.character(d)
+        c(list(d = d), boot_refit(drops[[dc]], TSl[[dc]], Db, bs, fit_e, function(Dx) fit_e_warm(Dx, e0$coef), CH, REP), list(rss = if (PILOT > 0L) rss_kb() else NA_real_)) },
+        mc.cores = CORES, mc.preschedule = FALSE)
+      lost <- !vapply(RR, function(x) is.list(x) && !is.null(x$status), TRUE)
+      if (any(lost)) stop(sprintf("draw %d: %d leave-out refit jobs lost to workers (not a numerical failure; rerun to resume)", b, sum(lost)))
+      RR }
+    res <- boot_draw(Db, fit_e_coef, run_refits, function(e0) data.table(dispnum = DISP, bbar = bbar_rule(clip5(bstar_of(e0$e)), DISP)), INF, function(bt) fq(bt, m))
+    rss <- if (PILOT > 0L && res$full_fit_ok) suppressWarnings(max(vapply(res$RR, function(x) x$rss, 0), na.rm = TRUE)) else NA_real_
+    if (res$full_fit_ok) { bad <- Filter(function(x) x$status != "ok", res$RR)
+      for (x in bad) say("  draw %d dispute %d: %s | first: %s%s", b, x$d, x$status, x$err1, if (!is.na(x$err2)) paste0(" | retry: ", x$err2) else "") }
+    as.data.table(boot_row(b, res, as.numeric(difftime(Sys.time(), tb, units = "secs")), rss / 1024, COLS, QL[1:3])) }
+  for (b in todo) { r <- tryCatch(draw_one(b), error = function(e) { if (!is.null(DR)) save_ck(); stop(e) }); DR <- rbind(DR, r, fill = TRUE)
+    say("draw %d: %.0f s, leave-out refits: first-attempt failures %s, rescued %s, dropped %s%s; n disputes full/loo 511 %s / %s; theta A full/loo %.3f / %.3f%s", b, r$sec,
+        r$n_refit_fail_first, r$n_retry_ok, r$n_dropped, if (isTRUE(r$n_dropped > 0)) sprintf(" (%s)", r$dropped_disp) else "", r$n_disp_full511, r$n_disp_loo511,
+        r[["full511:A:theta"]], r[["loo511:A:theta"]], if (PILOT > 0L) sprintf(", peak worker RSS %.0f MB", r$worker_rss_mb) else "")
     if (b %% 10L == 0L || b == max(todo)) save_ck() }
   setorder(DR, draw)
-  if (!is.null(MJ)) { k <- DR$draw[DR$draw <= nrow(MJ)]; A <- as.matrix(DR[draw %in% k, paste0("full511:", QL[1:3]), with = FALSE]); M0 <- MJ[k, , drop = FALSE]
-    dd <- abs(A - M0); dd <- dd[is.finite(dd)]; say("full-511 theta vs the main-table draws (%s): %d draws compared, max |diff| %.2e", CELL, length(k), if (length(dd)) max(dd) else NA)
+  if (!is.null(MJ)) { nd0 <- !is.na(DR$n_dropped) & DR$n_dropped == 0L   # a draw with a dropped dispute has a smaller full-511 sample than the main-table draw (N-007)
+    k <- DR$draw[DR$draw <= nrow(MJ) & nd0]; A <- as.matrix(DR[match(k, draw), paste0("full511:", QL[1:3]), with = FALSE]); M0 <- MJ[k, , drop = FALSE]
+    dd <- abs(A - M0); dd <- dd[is.finite(dd)]; say("full-511 theta vs the main-table draws (%s): %d draws compared (%d with a dropped dispute not comparable), max |diff| %.2e", CELL, length(k),
+                                                    sum(DR$draw <= nrow(MJ) & !is.na(DR$n_dropped) & DR$n_dropped > 0L), if (length(dd)) max(dd) else NA)
     if (length(dd) && max(dd) > 1e-6) stop("bootstrap draws do not reproduce the main-table draws") }
-  if (PILOT > 0L) { say("PILOT: %d draws; mean %.0f s / draw (projected %.1f h for B = %d); draws with a refit failure %d; full-fit failures %d; peak worker RSS %.0f MB",
-                        nrow(DR), mean(DR$sec), mean(DR$sec) * BB / 3600, BB, sum(DR$n_refit_fail > 0, na.rm = TRUE), sum(!DR$full_fit_ok), suppressWarnings(max(DR$worker_rss_mb, na.rm = TRUE)))
+  SD <- boot_drop_summary(DR); say("%s", SD$txt); cat(SD$txt, "\n", sep = "", file = GF, append = TRUE)
+  if (PILOT > 0L) { say("PILOT: %d draws; mean %.0f s / draw (projected %.1f h for B = %d); draws with a dropped dispute %d; full-fit failures %d; peak worker RSS %.0f MB",
+                        nrow(DR), mean(DR$sec), mean(DR$sec) * BB / 3600, BB, SD$n_draws_drop, SD$n_full_fail, suppressWarnings(max(DR$worker_rss_mb, na.rm = TRUE)))
     write_stamp(); say("LOO_THETA_PILOT_DONE %s", OUT); quit(save = "no") }
   if (nrow(DR) < BB) { say("only %d of %d draws present; rerun to finish", nrow(DR), BB); quit(save = "no", status = 3) }
   DR <- DR[draw <= BB]
@@ -433,7 +517,7 @@ if (MODE == "boot") {
   if (any(!vapply(RP, function(x) is.list(x) && is.na(x$err), TRUE))) stop("a point leave-out refit failed")
   bbf <- G[dispnum %in% DISP, .(dispnum, bbar = bbar_full)]; bbl <- copy(bbf); v <- setNames(vapply(RP, function(x) x$bbar_fixanch, 0), REFD); bbl[dispnum %in% REFD, bbar := v[as.character(dispnum)]]
   PE <- list(full511 = s2_est(bbf, vc = FALSE)$f$b, loo511 = s2_est(bbl, vc = FALSE)$f$b, full457 = s2_est(bbf[dispnum %in% INF], vc = FALSE)$f$b, loo457 = s2_est(bbl[dispnum %in% INF], vc = FALSE)$f$b)
-  nfail <- sum(!DR$full_fit_ok | (!is.na(DR$n_refit_fail) & DR$n_refit_fail > 0))
+  nfail <- sum(!DR$full_fit_ok)   # N-007: only a failed full stage-1 fit fails a draw (leave-out refit failures are retried or dropped, paired)
   qci <- function(x, est, p) { x <- x[is.finite(x)]; if (!is.finite(est) || length(x) < 0.8 * BB) return(c(NA, NA)); unname(quantile(x, p)) }
   bc <- function(x, est) { x <- x[is.finite(x)]; if (!is.finite(est) || length(x) < 0.8 * BB) return(c(NA, NA)); z0 <- qnorm(mean(x < est)); if (!is.finite(z0)) return(c(NA, NA))
     unname(quantile(x, pnorm(2 * z0 + qnorm(c(.025, .975))))) }   # as main_table.R bc_ci
@@ -441,7 +525,8 @@ if (MODE == "boot") {
     pc <- qci(x, est, c(.025, .975)); bcv <- bc(x, est)
     df <- if (startsWith(cc, "loo")) { y <- x - DR[[paste(sub("loo", "full", cc), q, sep = ":")]]; qci(y, est, c(.025, .975)) } else c(NA, NA)
     data.table(column = cc, sample = sub("^(full|loo)", "", cc), quantity = q, est = est, boot_median = median(x[is.finite(x)]), pct_lo = pc[1], pct_hi = pc[2], bc_lo = bcv[1], bc_hi = bcv[2],
-               diff_lo = df[1], diff_hi = df[2], n_draws = sum(is.finite(x)), n_fail = nfail) }))))
+               diff_lo = df[1], diff_hi = df[2], n_draws = sum(is.finite(x)), n_fail = nfail, n_refit_fail_first = SD$n_first_fail, n_retry_ok = SD$n_retry_ok,
+               n_dropped = SD$n_dropped, n_draws_any_drop = SD$n_draws_drop, max_dropped_draw = SD$max_drop, most_dropped = SD$top) }))))
   fwrite(OUTB, file.path(OUT, "loo_theta_boot.csv")); print(OUTB[, lapply(.SD, function(x) if (is.numeric(x)) round(x, 3) else x)])
   write_stamp(); say("LOO_THETA_DONE boot %s (%.1f min)", OUT, as.numeric(difftime(Sys.time(), t0, units = "mins")))
 }
