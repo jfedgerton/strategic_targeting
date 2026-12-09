@@ -28,3 +28,22 @@
 - **Bootstrap cost is higher than planned.** Draw 1 took 312 to 371 s on 16 cores in two runs (the plan assumed ~220 s), which projects to ~43 to 52 h for B = 500 and ~17 to 21 h for B = 200. The per-worker RSS was about 1.2 GB (16 workers, about 20 GB in total). The plan's optional warm start (A3) was not implemented (it needs the 5-dispute warm/cold agreement check first). Run the pilot to measure.
 - **REB-3B prototype fill vs "lost repeat only" fill** is a real difference for L511a (see above). If the user meant L511a to use lost-only fill, L511a should use `bbar_loo_reb3b_pc` instead. That is a one-line change in the row list.
 - Not part of P-001 and not touched: run_paper.sh wiring (decision 6), L9 disclosures, Opt-1 to Opt-5, bootstrapping L6 or the 544 version.
+
+# Fixer notes, fix/2026-12-09-b (N-007, also resolves N-005)
+
+## How the decision was read where it was not explicit (implementation choices; flag any you disagree with)
+- **What gets retried.** Any error raised inside the leave-out stage-1 fit (the s1_fit_fe validity stop or a hard coxph error) is retried once. An error raised after a valid fit, in the FIX-ANCH alignment ("empty anchor set", "target FE missing despite remaining choices"), is not retried, because more iterations cannot change it. That dispute is dropped (paired) and recorded with err2 = "no retry". This never happened in point mode or in the 5 reproduced draws.
+- **Warm start when the reference level changes.** The init is the full-fit coefficients matched by name, as decided. If a leave-out sample loses the full fit's reference target (the most-chosen target), the FE coefficients are on a different reference, so the start is poorer. It is still only a start value: the validity policy is unchanged, and the test checks that such a warm start converges to the cold-start solution.
+- **"Dropped from the full column" means the stage-2 samples.** The draw's full stage-1 fit (bbar_full of every dispute) still uses all events. The dropped dispute leaves the stage-2 fits of full511 / loo511 (and full457 / loo457 if informative).
+- **N-005 pairing is general.** Both columns of a draw use the disputes that have a finite bbar in both and were not dropped. A dispute finite in only one column is counted in `n_unpaired`. This should always be 0, because Bayesian-bootstrap weights are > 0. It was 0 in all 5 draws.
+- **Lost workers.** A refit job lost to a worker (fork / OOM) is not a numerical failure. The run now saves the checkpoint and stops; before, it counted as a refit failure.
+- **Main-table draw check.** Draws with a dropped dispute have a different full-511 sample from the main-table draw, so they are left out of the 1e-6 comparison. The log counts them.
+- **`--draws=i,j,...`** is a documented boot-only debug flag. It is refused unless `--pilot` is set or `--out` has no checkpoint, and refused for draws beyond the run's limit. Draw rows depend only on b, so a pilot checkpoint holding a subset of draws is valid for resuming.
+- `s1_fit_fe_iter` must omit `init` when it is NULL: coxph treats an explicit `init = NULL` as a zero-length init ("wrong length for init argument"). The equivalence check (d) caught this.
+- Point and placebo modes are unchanged. No shared helper (fit_e, loo_job, refit_of, align_of, R/lib/*) was edited, so the point-mode n_test rerun was not needed. The new `--draws` parse only errors outside boot mode if the flag is given.
+
+## Noticed, not fixed
+- **The retry rescues "Loglik converged before" fits.** In draws 3 and 4 the warm-started 100-iteration fit was valid where the cold 50-iteration fit raised this (possible infinite coefficient) warning. The warning is a heuristic in coxph's iteration path, so a rescue means the warm path did not trip it, not proof that the MLE is finite. In draw 7, dispute 3093 tripped it again and was dropped. If the user wants rescued fits checked (e.g. max |coef| or a comparison with the full-fit FE), that is a new decision.
+- **Bootstrap draws now rest on slightly different stage-2 samples** (510 vs 511 in a draw with a drop). The interval is still paired within each draw. The write-up should report the totals (loo_theta_boot.csv columns n_dropped / n_draws_any_drop / most_dropped).
+- The boot point estimates (unweighted, as point mode) still stop if any unweighted refit fails. Point mode had 0 failures, so this was not changed.
+- Pilot cost: 271 to 387 s per draw on 16 cores (mean 311 s, about 43 h projected for B = 500), with peak worker RSS 1.5 GB. The retry adds about one refit per affected draw.

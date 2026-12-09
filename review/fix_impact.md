@@ -78,3 +78,18 @@ Arguments as for C-001 above, plus `--cell_dir=output_init/paper/main_table/boot
 - **Boot, 1 draw:** full-511 theta equals main-table draw 1 (`output_init/paper/main_table/boot/m_fmid/draws_001.rds`, element 1) to 1.1e-15. The draw took 371 s on 16 cores, with 0 refit failures.
 - **N:** the main sample and estimates are unchanged. The loo comparison now keeps all 511 disputes instead of 484.
 - Boot pilot (1 draw, --pilot=1): 312 s, 0 refit failures, per-worker RSS 1208 MB, projected 43 h for B = 500 on 16 cores.
+
+## N-007 (+ N-005): boot-mode leave-out refit retry / paired drop (R/loo_theta.R; fix/2026-12-09-b)
+Reproduction run on draws 1, 3, 4, 7, 8 (`--pilot=8 --draws=1,3,4,7,8`, 16 cores) into scratch `/private/tmp/claude-501/s/136337448265/scratchpad/n007_check/`. Before = pilot `output_init/paper/loo_theta_v2/loo_boot_draws.rds`: in that run draws 3, 4, 7 and 8 each had one invalid refit, so their loo columns were NA.
+
+| draw | dispute (first error) | after | n full/loo 511 | full511 A / B / O before | full511 A / B / O after | loo511 A / B / O after (before: NA) |
+|---|---|---|---|---|---|---|
+| 1 | none | — | 511 / 511 | -0.5880 / -0.3221 / 0.5640 | identical (main-table draw 1, diff 1.1e-15) | -0.4707 / -0.2608 / -0.1784 |
+| 3 | 1269 (Loglik converged before) | retried_ok | 511 / 511 | -0.8980 / -0.5330 / 0.0600 | unchanged | -0.6072 / -0.3251 / -0.2187 |
+| 4 | 1074 (Loglik converged before) | retried_ok | 511 / 511 | -0.6455 / -0.5418 / 0.2309 | unchanged | -0.6387 / -0.5900 / -0.0704 |
+| 7 | 3093 (Loglik converged before, again on retry) | dropped | 510 / 510 (457 / 457) | -0.6470 / -0.0693 / 1.2005 | -0.6471 / -0.0717 / 1.2004 (paired, without 3093) | -0.3984 / 0.0172 / 0.2417 |
+| 8 | 4054 (iteration limit) | retried_ok | 511 / 511 | -0.5913 / -0.4229 / 0.5968 | unchanged | -0.4461 / -0.4031 / -0.2730 |
+
+- Totals: 4 first-attempt failures, 3 rescued, 1 dropped (3093, not in the 457), 0 full-fit failures, 0 unpaired. Draws with finite loo columns went from 1 of 5 to 5 of 5.
+- The main-table check passed on the 4 comparable draws (max |diff| 1.1e-15); draw 7 was left out (it has a dropped dispute).
+- The code changed, so the stamp changed: the next real runs need a new --out.
