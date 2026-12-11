@@ -33,7 +33,7 @@ coef_table <- function(f, caption, label, extra) {
   L <- fread(f); stopifnot(all(c("column", "row", "est", "lo", "hi", "p_boot", "cell") %in% names(L)), all(L$column %in% COLS))
   ## the stars here must equal the stars the main-table step printed (cell column)
   chk <- sub("^[^*]*", "", L$cell); ours <- gsub("[^*]", "", star(L$p_boot)); if (!identical(chk, ours)) stop("star mismatch with main_table cell column in ", f)
-  out <- c("\\begin{table}[p]", "\\centering", "\\renewcommand{\\baselinestretch}{1}\\scriptsize", "\\renewcommand{\\arraystretch}{0.9}", paste0("\\caption{", caption, "}"), paste0("\\label{", label, "}"),
+  out <- c("\\begin{table}[p]", "\\centering", "\\renewcommand{\\baselinestretch}{1}\\scriptsize", "\\renewcommand{\\arraystretch}{0.82}", paste0("\\caption{", caption, "}"), paste0("\\label{", label, "}"),
            "\\begin{tabular}{l cccc}", "\\toprule",
            " & (1) & (2) & \\multicolumn{2}{c}{(3) Joint model} \\\\ \\cmidrule(lr){4-5}",
            " & Stage 1, & Stage 2 & Stage 1, & Stage 2 \\\\", " & between targets & alone & within targets & \\\\", "\\midrule")
@@ -44,7 +44,7 @@ coef_table <- function(f, caption, label, extra) {
     for (r in rr) { x <- L[row == r]; e <- vapply(COLS, function(cc) { y <- x[column == cc]; if (nrow(y)) paste0(num(y$est), star(y$p_boot)) else "" }, "")
       i <- vapply(COLS, function(cc) { y <- x[column == cc]; if (nrow(y)) paste0("[", num(y$lo), ", ", num(y$hi), "]") else "" }, "")
       out <- c(out, paste0("\\quad ", lab(sub(paste0("^", g[1], " "), "", r)), " & ", paste(e, collapse = " & "), " \\\\"),
-               paste0(" & ", paste(i, collapse = " & "), " \\\\[1pt]")); n_rows <- n_rows + 1L } }
+               paste0(" & ", paste(i, collapse = " & "), " \\\\")); n_rows <- n_rows + 1L } }
   stopifnot(n_rows == uniqueN(L$row))
   c(out, "\\bottomrule", "\\end{tabular}", "\\par\\medskip", paste0("\\parbox{\\textwidth}{\\footnotesize\\textit{Note.} ", NOTE, " ", extra, "}"), "\\end{table}") }
 N <- fread(file.path(PP, "main_table/fmid/main_table_n.csv")); print(N)
@@ -56,7 +56,7 @@ wr(coef_table(file.path(PP, "main_table/mid/main_table_long.csv"), "Target selec
 ## ---- summary statistics ----
 S <- fread(file.path(PP, "tex/summary_stats.csv"))
 PAN <- c(A = "Panel A. Stage 1, initiator-event $\\times$ candidate target", B = "Panel B. Stage 2, candidate $\\times$ dispute (joint-model disputes)", C = "Panel C. Counts")
-o <- c("\\begin{table}[p]", "\\centering", "\\renewcommand{\\baselinestretch}{1}", "\\footnotesize", "\\caption{Summary statistics, fatal MIDs}", "\\label{tab:summary}",
+o <- c("\\begin{table}[p]", "\\centering", "\\renewcommand{\\baselinestretch}{1}", "\\scriptsize", "\\renewcommand{\\arraystretch}{0.9}", "\\caption{Summary statistics, fatal MIDs}", "\\label{tab:summary}",
        "\\begin{tabular}{l r r r r r}", "\\toprule", "Variable & $N$ & Mean & SD & Min & Max \\\\", "\\midrule")
 for (p in c("A", "B", "C")) { o <- c(o, paste0("\\multicolumn{6}{l}{\\textit{", PAN[[p]], "}} \\\\"))
   for (k in which(S$panel == p)) { s <- S[k]
