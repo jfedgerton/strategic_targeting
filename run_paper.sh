@@ -19,7 +19,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"; source config.sh
 O="${OUT:-output_init}"; [[ "$O" != *" "* ]] || { echo "STOP: OUT must not contain spaces (paths are unquoted in this runner)"; exit 1; }; S2=$O/stage2; PP=$O/paper; mkdir -p $S2/{edges,logs} $PP/{builds,main_table,marginal_effects,table1,sweep,boot,summary,ame}
-STEPS="${P_STEPS:-1 2 3 4 5 6 7 8}"; B_MAIN="${B_MAIN:-2000}"; B_CELL="${B_CELL:-500}"; N_PERM="${N_PERM:-1000}"   # step 8 = permutation tests (AME dropped 2026-11-24)
+STEPS="${P_STEPS:-1 2 3 4 5 6 7 8 9}"; B_MAIN="${B_MAIN:-2000}"; B_CELL="${B_CELL:-500}"; N_PERM="${N_PERM:-1000}"   # step 8 = permutation tests (AME dropped 2026-11-24)
 LOG=$PP/run_$(date +%Y%m%d_%H%M%S).log
 say() { echo "[$(date +%H:%M:%S)] $*" | tee -a "$LOG"; }
 die() { say "STOP: $*"; exit 1; }
@@ -156,5 +156,15 @@ if has 8; then
     stamp $PP/permutation/$SM/permutation_results.csv "$PST"
   done
   say "8 permutation tests done"
+fi
+## ---- 9. manuscript tables and figures (PI 2026-12-11): summary statistics, joining by ties, paper figures, LaTeX tables (into $PP/tex, $PP/figures) ----
+if has 9; then
+  SM=fmid; MB=$PP/builds/w${WINDOW_MAIN}_${SM}; MD=$O/dumps/long_init_bon$(wtag $WINDOW_MAIN)_relyear_${SM}.rds; mkdir -p $PP/tex $PP/figures
+  runR "TABLE_SUMMARY_DONE|Error" R/table_summary.R --build=$MB --dump=$MD --positions=$MAINF --spec="$MAIN_SPEC" --edges_dir=$S2/edges --out=$PP/tex || die "summary statistics failed"
+  runR "point fit|block|usable|FIG_TIES_DONE|Error" R/fig_ties.R --build=$MB --dump=$MD --positions=$MAINF --spec="$MAIN_SPEC" --edges_dir=$S2/edges \
+    --out=$PP/marginal_effects --n_boot=$B_CELL --cores=$CORES || die "ties figure failed"   # resumes from saved blocks
+  runR "wrote|skipped|PAPER_FIGURES_DONE|Error" R/paper_figures.R --paper=$PP || die "paper figures failed"
+  runR "wrote|TABLES_TEX_DONE|mismatch|Error" R/tables_tex.R --paper=$PP || die "LaTeX tables failed"
+  say "9 manuscript tables and figures done ($PP/tex, $PP/figures)"
 fi
 [ -z "$GAPS" ] && say "PAPER_DONE" || { say "PAPER_DONE_WITH_GAPS:$GAPS (rerun the same command to retry ERROR cells)"; exit 3; }
