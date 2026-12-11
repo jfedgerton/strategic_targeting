@@ -5,7 +5,7 @@
 ##   (3) Joint    : two-stage FE model: stage-1 target FE (within targets), bbar = mean target FE of the dispute's onset targets, stage 2 with bbar
 ## Inference: the two-stage dispute bootstrap with the common draws of R/s2_07_boot_cells.R (seed 123). Columns (1) and (3) are read from that
 ## cell's draws; column (2) is fitted here on the same draws (same Bayesian-bootstrap dispute weights, same seed; boot_weights), so all three use identical draws.
-## 95% percentile intervals; a quantity is reported only with a finite point estimate and >= 80% finite draws (as s2_07).
+## 95% percentile intervals; stars from the two-sided percentile-bootstrap p (* p < .10, ** p < .05, *** p < .01; PI 2026-12-11). A quantity is reported only with a finite point estimate and >= 80% finite draws (as s2_07).
 ## theta (PI 2026-11-24): also a bias-corrected (BC) percentile interval and the bootstrap median, because theta's draws are attenuated
 ##   relative to its point estimate (bbar re-estimated in every draw). BC: z0 = qnorm(share of draws below the point estimate); the interval
 ##   is the draws' quantiles at pnorm(2 z0 + qnorm(.025)) and pnorm(2 z0 + qnorm(.975)). No acceleration term (BCa would need ~500
@@ -69,8 +69,12 @@ XN <- X; DN <- S2_REF_DESIGN_OWN; stopifnot(all(is.na(tie_opp_terms(DN))))
 PNT <- joint_fe_cell(D, dump, XN, B$TS, design = DN)
 MNT <- run_draws(MR, function(m) joint_fe_draw(D, dump, XN, B$TS, m, ref_order, design = DN), boot_names(dump))
 ## assemble
+## two-sided percentile-bootstrap p (PI 2026-12-11): 2 x the smaller share of finite draws on either side of 0; p < .10 / .05 / .01 is the same as the
+## 90 / 95 / 99% percentile interval excluding 0. NA under the same rule as the interval (finite estimate and >= 80% finite draws).
+pboot <- function(M, k, est, nb) { x <- if (is.null(M)) numeric(0) else M[is.finite(M[, k]), k]; if (!is.finite(est) || length(x) < 0.8 * nb) NA_real_ else 2 * min(mean(x < 0), mean(x > 0)) }
+stars <- function(p) ifelse(is.na(p), "", ifelse(p < .01, "***", ifelse(p < .05, "**", ifelse(p < .10, "*", ""))))
 ci <- function(M, k, est, nb) { x <- if (is.null(M)) numeric(0) else M[is.finite(M[, k]), k]; if (!is.finite(est) || length(x) < 0.8 * nb) c(NA, NA) else unname(quantile(x, c(.025, .975))) }
-row <- function(col, label, q, est, M, nb = NB) { b <- ci(M, q, est, nb); data.table(column = col, row = label, est = est, lo = b[1], hi = b[2], n_draws = if (is.null(M)) 0L else sum(is.finite(M[, q]))) }
+row <- function(col, label, q, est, M, nb = NB) { b <- ci(M, q, est, nb); data.table(column = col, row = label, est = est, lo = b[1], hi = b[2], p_boot = pboot(M, q, est, nb), n_draws = if (is.null(M)) 0L else sum(is.finite(M[, q]))) }
 getP <- function(st, al, ax, g) P[stage == st & alt == al & axis == ax & (is.na(g) & is.na(gap) | gap == g), est]
 T <- list()
 lab_s1 <- c("M.1" = "weaker target (material gap +1)", "M.-1" = "stronger target (material gap -1)", "R.1" = "less central target (relational gap +1)", "R.-1" = "more central target (relational gap -1)")
@@ -91,7 +95,7 @@ for (i in 1:3) { al <- c("A", "B", "O")[i]
   T[[length(T) + 1]] <- row("(3) Joint: stage 2", paste("join", al, "ties to the opposing side"), paste0(al, ":tie_opp"), getP("S2", al, "tie_opp", NA), MJ)
   T[[length(T) + 1]] <- row("(3) Joint: stage 2", paste("join", al, "theta (target trait)"), paste0(al, ":bbar"), getP("S2", al, "theta", NA), MJ) }
 TAB <- rbindlist(T)
-fmt <- function(TB) TB[, cell := ifelse(is.na(lo), sprintf("%.2f", est), sprintf("%.2f [%.2f, %.2f]%s", est, lo, hi, ifelse(lo > 0 | hi < 0, "*", "")))]
+fmt <- function(TB) TB[, cell := ifelse(is.na(lo), sprintf("%.2f", est), sprintf("%.2f [%.2f, %.2f]%s", est, lo, hi, stars(p_boot)))]   # stars: * p < .10, ** p < .05, *** p < .01 (percentile bootstrap); interval is 95%
 fmt(TAB); fwrite(TAB, file.path(OUT, "main_table_long.csv"))
 N <- data.table(quantity = c("stage-1 events", "stage-2 disputes, (2) and (3)", "stage-2 candidate rows, (2) and (3)", "joined A", "joined B", "joined O",
                              "stage-2 disputes, all (2b, 3b)", "stage-2 candidate rows, all", "joined A, all", "joined B, all", "joined O, all",
@@ -103,7 +107,7 @@ fwrite(N, file.path(OUT, "main_table_n.csv"))
 bc_ci <- function(x, est) { x <- x[is.finite(x)]; if (!is.finite(est) || length(x) < 0.8 * NB) return(c(NA, NA)); z0 <- qnorm(mean(x < est))
   if (!is.finite(z0)) return(c(NA, NA)); unname(quantile(x, pnorm(2 * z0 + qnorm(c(.025, .975))))) }
 TH <- rbindlist(lapply(c("A", "B", "O"), function(al) { q <- paste0(al, ":bbar"); est <- getP("S2", al, "theta", NA); x <- MJ[, q]; pc <- ci(MJ, q, est, NB); bc <- bc_ci(x, est)
-  data.table(theta = al, est = est, boot_median = median(x[is.finite(x)]), pct_lo = pc[1], pct_hi = pc[2], bc_lo = bc[1], bc_hi = bc[2], share_below_est = mean(x[is.finite(x)] < est), n_draws = sum(is.finite(x))) }))
+  data.table(theta = al, est = est, boot_median = median(x[is.finite(x)]), pct_lo = pc[1], pct_hi = pc[2], bc_lo = bc[1], bc_hi = bc[2], share_below_est = mean(x[is.finite(x)] < est), p_boot = pboot(MJ, q, est, NB), n_draws = sum(is.finite(x))) }))
 fwrite(TH, file.path(OUT, "main_table_theta.csv"))
 W <- dcast(TAB, row ~ column, value.var = "cell", fill = ""); W <- W[match(unique(TAB$row), row)]   # keep the intended row order
 fwrite(W, file.path(OUT, "main_table_wide.csv"))
