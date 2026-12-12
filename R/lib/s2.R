@@ -410,6 +410,23 @@ S2_REF_DESIGN_OWN <- list(   # own-side ties only (main design until 2026-11-24;
 ## main design (PI 2026-11-24): ties to BOTH sides, as in the stage-2 design memo (Nov 21). Each option gets its own-side tie (the side it
 ## joins) and its opposing-side tie (the side it would fight): A and O tie_sum_A + tie_sum_B; B tie_sum_B + tie_sum_A.
 S2_REF_DESIGN <- list(A = c(S2_REF_DESIGN_OWN$A, "tie_sum_B"), B = c(S2_REF_DESIGN_OWN$B, "tie_sum_A"), O = c(S2_REF_DESIGN_OWN$O, "tie_sum_B"))
+## main-text ladder (PI 2026-12-11): five joint two-stage FE models; "likely" in every A / B option (O is masked to likely candidates, so never an O term).
+## Each step adds one block: L1 linear gaps to the opposing side; L2 the full gap surface; L3 + ties to both sides; L4 + the directed (dyadic)
+## controls toward the opposing side (S2_Z_TOWARD); L5 = S2_REF_DESIGN, + the side-composition terms (ATOP pact with the joined side, capability
+## share of the joined side, sizes of both sides). theta is interpreted only in L5. Stage-1 term sets: s1_ladder_terms() in R/lib/s2_cell.R.
+S2_SIDECOMP <- list(A = c("ally_side_A", "share_A", "n_side_A", "n_side_B"), B = c("ally_side_B", "share_B", "n_side_A", "n_side_B"), O = c("ally_side_A", "share_A", "n_side_A", "n_side_B"))
+S2_LADDER <- list(
+  L1 = list(A = c("likely", "sA_dM", "sA_dR"), B = c("likely", "sB_dM", "sB_dR"), O = c("sA_dM", "sA_dR")),
+  L2 = list(A = c("likely", S2_SURF_A), B = c("likely", S2_SURF_B), O = S2_SURF_A),
+  L3 = list(A = c("likely", S2_SURF_A, "tie_sum_A", "tie_sum_B"), B = c("likely", S2_SURF_B, "tie_sum_B", "tie_sum_A"), O = c(S2_SURF_A, "tie_sum_A", "tie_sum_B")),
+  L4 = list(A = setdiff(S2_REF_DESIGN$A, S2_SIDECOMP$A), B = setdiff(S2_REF_DESIGN$B, S2_SIDECOMP$B), O = setdiff(S2_REF_DESIGN$O, S2_SIDECOMP$O)),
+  L5 = S2_REF_DESIGN)
+local({ L <- S2_LADDER   # nesting checks: every step adds exactly the intended block
+  for (al in c("A", "B", "O")) {
+    stopifnot(all(L$L1[[al]] %in% L$L2[[al]]), all(L$L2[[al]] %in% L$L3[[al]]), all(L$L3[[al]] %in% L$L4[[al]]), all(L$L4[[al]] %in% L$L5[[al]]),
+              setequal(setdiff(L$L3[[al]], L$L2[[al]]), c("tie_sum_A", "tie_sum_B")), all(S2_SIDECOMP[[al]] %in% S2_REF_DESIGN[[al]]),
+              setequal(setdiff(L$L5[[al]], L$L4[[al]]), S2_SIDECOMP[[al]]),
+              setequal(setdiff(L$L4[[al]], L$L3[[al]]), if (al == "B") S2_Z_TOWARD("A") else if (al == "A") S2_Z_TOWARD("B") else setdiff(S2_Z_TOWARD("B"), "dem_x_B"))) } })
 ## O restrictions (GPT surface review P2-3, declared): originator entry is structurally unavailable to unlikely candidates (fit_mnl mask), so
 ## "likely" is not an O term; dem_x_B is excluded from O because no originator entrant is a democracy facing a democratic target side (its MLE
 ## does not exist) -- a declared restricted specification, reported as such

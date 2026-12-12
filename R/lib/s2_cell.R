@@ -60,10 +60,14 @@ s1_add_tie <- function(D, EDGE, roles) {
   D[]
 }
 s1_terms <- function(dump) as.vector(outer(c("dM", "dM2", "dR", "dR2", "dMR"), dump$roles, paste, sep = "_"))
-s1_fit_fe <- function(D, dump, ref_order) {   # target FE on the rows of chosen targets only (exact limit; never-chosen FE -> -Inf)
+## main-text ladder (PI 2026-12-11): stage-1 terms of the five joint models. L1 linear gaps; L2-L3 the gap surface; L4-L5 surface + the stage-1 controls (dump$Z_cols).
+## L5 is the full model (= the default term set of s1_fit_fe). Stage-2 designs: S2_LADDER in R/lib/s2.R.
+s1_ladder_terms <- function(dump, L) { lin <- as.vector(outer(c("dM", "dR"), dump$roles, paste, sep = "_"))
+  switch(L, L1 = lin, L2 = s1_terms(dump), L3 = s1_terms(dump), L4 = c(s1_terms(dump), dump$Z_cols), L5 = c(s1_terms(dump), dump$Z_cols), stop("unknown ladder model ", L)) }
+s1_fit_fe <- function(D, dump, ref_order, terms = c(s1_terms(dump), dump$Z_cols)) {   # target FE on the rows of chosen targets only (exact limit; never-chosen FE -> -Inf); terms: ladder models (default = full model)
   tgb <- unique(D[chosen == 1L, c2]); dd <- D[c2 %in% tgb]; dd <- dd[dd[, .(k = .N), by = ev_id][k > 1L], on = "ev_id"]
   dd[, tfe := droplevels(factor(as.character(c2), levels = intersect(ref_order, as.character(tgb))))]
-  f <- as.formula(paste("Surv(rep(1, nrow(dd)), chosen) ~", paste(c(s1_terms(dump), dump$Z_cols, "tfe"), collapse = " + "), "+ strata(ev_id)"))
+  f <- as.formula(paste("Surv(rep(1, nrow(dd)), chosen) ~", paste(c(terms, "tfe"), collapse = " + "), "+ strata(ev_id)"))
   ## validity (GPT P1-1), the R/07 policy: a convergence / infinite / singular warning, a non-finite coefficient or the iteration limit makes
   ## the fit INVALID; callers stop with "stage-1 fit invalid" (cell status INVALID; a bootstrap draw counts as a numerical failure)
   w_ <- character(0)
@@ -95,7 +99,8 @@ s1_vc2w <- function(m, dd) { cl <- function(g) { Dd <- rowsum(residuals(m, type 
   V <- cl(dd$init) + cl(dd$disp) - cl(dd$init_disp); e <- eigen(V, symmetric = TRUE)
   if (any(e$values < 0)) V <- e$vectors %*% diag(pmax(e$values, 0)) %*% t(e$vectors); dimnames(V) <- list(names(coef(m)), names(coef(m))); V }
 s1_contrasts <- function(b, V, roles) { out <- list()
-  for (r in roles) for (ax in c("M", "R")) for (sg in c(1, -1)) { a <- setNames(numeric(length(b)), names(b)); a[paste0("d", ax, "_", r)] <- sg; a[paste0("d", ax, "2_", r)] <- 1
+  for (r in roles) for (ax in c("M", "R")) for (sg in c(1, -1)) { a <- setNames(numeric(length(b)), names(b)); stopifnot(paste0("d", ax, "_", r) %in% names(b))
+    a[paste0("d", ax, "_", r)] <- sg; if (paste0("d", ax, "2_", r) %in% names(b)) a[paste0("d", ax, "2_", r)] <- 1   # linear-gap model (ladder L1): no squared term, contrast = +/- the slope
     out[[length(out) + 1L]] <- data.table(stage = "S1", alt = r, axis = ax, gap = sg, est = sum(a * b), se = if (is.null(V)) NA_real_ else sqrt(max(drop(t(a) %*% V %*% a), 0))) }
   rbindlist(out) }
 
@@ -138,15 +143,18 @@ s2_edge_file <- function(spec, edges_dir) {
 ## tie_terms(): the own-side term ("A:tie_sum_A", "B:tie_sum_B", "O:tie_sum_A" by default; the earlier own-only design S2_REF_DESIGN_OWN), exactly one per option.
 ## tie_opp_terms(): the opposing-side term ("A:tie_sum_B", "B:tie_sum_A", "O:tie_sum_B" in the main design), NA when the design has none.
 tie_side <- function(al, own) if ((al == "B") == own) "B" else "A"
-tie_terms <- function(design) vapply(c("A", "B", "O"), function(al) { t <- grep("^tie_", design[[al]], value = TRUE)
-  if (length(t) > 1L) t <- grep(paste0("_", tie_side(al, TRUE), "$"), t, value = TRUE); stopifnot(length(t) == 1L); paste0(al, ":", t) }, "")
+## a design without ties (ladder L1, L2) gives NA for every option (stopping if only some options have ties)
+tie_terms <- function(design) { if (!any(grepl("^tie_", unlist(design)))) return(setNames(rep(NA_character_, 3), c("A", "B", "O")))
+  vapply(c("A", "B", "O"), function(al) { t <- grep("^tie_", design[[al]], value = TRUE)
+  if (length(t) > 1L) t <- grep(paste0("_", tie_side(al, TRUE), "$"), t, value = TRUE); stopifnot(length(t) == 1L); paste0(al, ":", t) }, "") }
 tie_opp_terms <- function(design) vapply(c("A", "B", "O"), function(al) { t <- grep("^tie_", design[[al]], value = TRUE)
   t <- setdiff(t, sub("^.:", "", tie_terms(design)[[al]])); stopifnot(length(t) <= 1L); if (length(t)) paste0(al, ":", t) else NA_character_ }, "")
 ## ---- the joint two-stage FE model on one cell ------------------------------------------------------------------------------------------
 ## returns a long table: stage-1 FE contrasts (two-way SE), stage-2 surface contrasts and theta (two-way SE conditional on bbar), counts
-joint_fe_cell <- function(D, dump, X, TS, design = S2_REF_DESIGN, fill_b = FALSE) {   # fill_b: robustness, targets without a repeat-target FE get b = 0 (the mean)
+## s1t: stage-1 term set (ladder models; NULL = full model). lean = TRUE skips the between-target fits (S1NF, S1NFT), which do not depend on the ladder model
+joint_fe_cell <- function(D, dump, X, TS, design = S2_REF_DESIGN, fill_b = FALSE, s1t = NULL, lean = FALSE) {   # fill_b: robustness, targets without a repeat-target FE get b = 0 (the mean)
   ch <- D[chosen == 1L]; NCH0 <- sort(table(ch$c2), decreasing = TRUE); REP <- names(NCH0)[NCH0 >= 2]
-  s1 <- s1_fit_fe(D, dump, names(NCH0)); b1 <- coef(s1$m); keep <- !grepl("^tfe", names(b1)); V1 <- s1_vc2w(s1$m, s1$dd)
+  s1 <- if (is.null(s1t)) s1_fit_fe(D, dump, names(NCH0)) else s1_fit_fe(D, dump, names(NCH0), terms = s1t); b1 <- coef(s1$m); keep <- !grepl("^tfe", names(b1)); V1 <- s1_vc2w(s1$m, s1$dd)
   bfe <- b1[!keep]; names(bfe) <- sub("^tfe", "", names(bfe)); bfe <- c(setNames(0, levels(s1$dd$tfe)[1]), bfe)   # the reference level actually used by the fit
   b <- bfe[names(bfe) %in% REP & is.finite(bfe)]; b <- pmin(pmax(b - mean(b), -5), 5)
   if (fill_b) { nt <- setdiff(as.character(unique(TS$ccode)), names(b)); b <- c(b, setNames(rep(0, length(nt)), nt)) }   # robustness (PI 2026-11-24): one-time / unchosen targets at the mean
@@ -159,10 +167,10 @@ joint_fe_cell <- function(D, dump, X, TS, design = S2_REF_DESIGN, fill_b = FALSE
   tie <- data.table(stage = "S2", alt = c("A", "B", "O"), axis = "tie_sum", gap = NA_real_, est = unname(F_t$b[tq]), se = unname(sqrt(diag(F_t$V))[tq]))
   to <- tie_opp_terms(design); seo <- sqrt(diag(F_t$V))   # opposing-side ties (main design); NA when the design has none or the term was dropped
   tie <- rbind(tie, data.table(stage = "S2", alt = c("A", "B", "O"), axis = "tie_opp", gap = NA_real_, est = unname(ifelse(is.na(to), NA_real_, F_t$b[to])), se = unname(ifelse(is.na(to), NA_real_, seo[to]))))
-  mN <- s1_fit_nofe(D, dump); kN <- names(coef(mN)) %in% s1_terms(dump)
-  nf <- s1_contrasts(coef(mN)[kN], s1_vc3w(mN, D)[kN, kN], dump$roles)[, stage := "S1NF"]   # between targets (main stage-1 comparison)
-  TT <- paste0("tie_", dump$roles); nft <- NULL
-  if (all(TT %in% names(D))) {   # robustness: between targets + the initiator-target composite tie
+  nf <- NULL; TT <- paste0("tie_", dump$roles); nft <- NULL
+  if (!lean) { mN <- s1_fit_nofe(D, dump); kN <- names(coef(mN)) %in% s1_terms(dump)
+    nf <- s1_contrasts(coef(mN)[kN], s1_vc3w(mN, D)[kN, kN], dump$roles)[, stage := "S1NF"] }   # between targets (main stage-1 comparison)
+  if (!lean && all(TT %in% names(D))) {   # robustness: between targets + the initiator-target composite tie
     mT <- s1_fit_nofe(D, dump, TT); VT <- s1_vc3w(mT, D); kT <- names(coef(mT)) %in% s1_terms(dump)
     nft <- rbind(s1_contrasts(coef(mT)[kT], VT[kT, kT], dump$roles)[, stage := "S1NFT"],
                  data.table(stage = "S1NFT", alt = dump$roles, axis = "tie", gap = NA_real_, est = coef(mT)[TT], se = sqrt(diag(VT))[TT])) }
@@ -188,15 +196,16 @@ boot_names <- function(dump) { r <- dump$roles; ax <- rep(c("M", "R"), each = 2)
   c(paste("S1", rep(r, each = 4), ax, sg, sep = "."), paste("S1NF", rep(r, each = 4), ax, sg, sep = "."), paste("S1NFT", rep(r, each = 4), ax, sg, sep = "."),
     paste0("S1NFT.", r, ".tie"), paste("S2", rep(c("A", "B", "O"), each = 4), ax, sg, sep = "."),
     "A:bbar", "B:bbar", "O:bbar", "A:tie_sum_A", "B:tie_sum_B", "O:tie_sum_A", "A:tie_opp", "B:tie_opp", "O:tie_opp") }
-joint_fe_draw <- function(D, dump, X, TS, m, ref_order, design = S2_REF_DESIGN, fill_b = FALSE) {
+joint_fe_draw <- function(D, dump, X, TS, m, ref_order, design = S2_REF_DESIGN, fill_b = FALSE, s1t = NULL, lean = FALSE) {   # s1t, lean: as joint_fe_cell (lean: S1NF / S1NFT quantities NA)
   ch <- D[chosen == 1L]; NCH <- table(ch$c2); REP <- names(NCH)[NCH >= 2]   # repeat targets of the full sample (as R/s2_03)
   Db <- copy(D); Db[, w := w * m[as.character(disp)]]; Db <- Db[w > 0]
-  s1 <- s1_fit_fe(Db, dump, ref_order); bb <- coef(s1$m); be <- bb[grepl("^tfe", names(bb))]; names(be) <- sub("^tfe", "", names(be))
+  s1 <- if (is.null(s1t)) s1_fit_fe(Db, dump, ref_order) else s1_fit_fe(Db, dump, ref_order, terms = s1t); bb <- coef(s1$m); be <- bb[grepl("^tfe", names(bb))]; names(be) <- sub("^tfe", "", names(be))
   refb <- setdiff(intersect(ref_order, as.character(unique(Db[chosen == 1L, c2]))), names(be))[1]; be <- c(setNames(0, refb), be)
   c1 <- s1_contrasts(bb[!grepl("^tfe", names(bb))], NULL, dump$roles)
-  mN <- s1_fit_nofe(Db, dump); kN <- names(coef(mN)) %in% s1_terms(dump); cN <- s1_contrasts(coef(mN)[kN], NULL, dump$roles)
-  TT <- paste0("tie_", dump$roles); vT <- NULL
-  if (all(TT %in% names(Db))) { mT <- s1_fit_nofe(Db, dump, TT); kT <- names(coef(mT)) %in% s1_terms(dump); cT <- s1_contrasts(coef(mT)[kT], NULL, dump$roles)
+  vN <- NULL; TT <- paste0("tie_", dump$roles); vT <- NULL   # lean: no between-target quantities (NA in the output; paste() of empty vectors would still make one name)
+  if (!lean) { mN <- s1_fit_nofe(Db, dump); kN <- names(coef(mN)) %in% s1_terms(dump); cN <- s1_contrasts(coef(mN)[kN], NULL, dump$roles)
+    vN <- setNames(cN$est, paste("S1NF", cN$alt, cN$axis, cN$gap, sep = ".")) }
+  if (!lean && all(TT %in% names(Db))) { mT <- s1_fit_nofe(Db, dump, TT); kT <- names(coef(mT)) %in% s1_terms(dump); cT <- s1_contrasts(coef(mT)[kT], NULL, dump$roles)
     vT <- c(setNames(cT$est, paste("S1NFT", cT$alt, cT$axis, cT$gap, sep = ".")), setNames(coef(mT)[TT], paste0("S1NFT.", dump$roles, ".tie"))) }
   b <- be[names(be) %in% REP & is.finite(be)]; b <- pmin(pmax(b - mean(b), -5), 5)
   if (fill_b) { nt <- setdiff(as.character(unique(TS$ccode)), names(b)); b <- c(b, setNames(rep(0, length(nt)), nt)) }
@@ -205,7 +214,7 @@ joint_fe_draw <- function(D, dump, X, TS, m, ref_order, design = S2_REF_DESIGN, 
   ft <- fit_mnl(Xb, lapply(design, function(v) c(v, "bbar")), "boot", vc = FALSE, w = as.numeric(wt))
   if (!"A:bbar" %in% names(ft$b)) stop("bbar dropped by the separation rule in this draw")
   sc <- surf_contrasts(ft)
-  v <- c(setNames(c1$est, paste("S1", c1$alt, c1$axis, c1$gap, sep = ".")), setNames(cN$est, paste("S1NF", cN$alt, cN$axis, cN$gap, sep = ".")), vT, setNames(sc$est, paste("S2", sc$alt, sc$axis, sc$gap, sep = ".")),
+  v <- c(setNames(c1$est, paste("S1", c1$alt, c1$axis, c1$gap, sep = ".")), vN, vT, setNames(sc$est, paste("S2", sc$alt, sc$axis, sc$gap, sep = ".")),
          ft$b[c("A:bbar", "B:bbar", "O:bbar")], setNames(ft$b[tie_terms(design)], c("A:tie_sum_A", "B:tie_sum_B", "O:tie_sum_A")),   # tie labels kept; value = the design's own-side tie term
          setNames(unname(ft$b[tie_opp_terms(design)]), c("A:tie_opp", "B:tie_opp", "O:tie_opp")))   # opposing-side ties (NA without them)
   bn <- boot_names(dump); setNames(v[bn], bn)   # a dropped term gives NA for that quantity only, never a misnamed draw (recheck P2)

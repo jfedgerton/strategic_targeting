@@ -7,8 +7,9 @@
 ##      grid layers and grid positions (236 measures, R/lib/grid.R)
 ##   2. stage-2 builds, every window x {fmid, mid}, on the main measure, each accepted against its stage-1 init dump (in $OUT/paper/builds,
 ##      separate from run_stage2.sh builds so the two runners never overwrite each other; audit 2026-11-24)
-##   3. main table: two-stage bootstrap of the main cell (B_MAIN draws), fmid and mid at the main window; stage 1 / stage 2 / joint table;
-##      marginal-effect plots with 95% bootstrap bands (B_CELL draws, fmid); missing-data robustness (main_table_robust_*, and a
+##   3. main table: two-stage bootstrap of the main cell (B_MAIN draws), fmid and mid at the main window; stage 1 / stage 2 / joint table (appendix) and
+##      the five-model ladder of joint models (main text, PI 2026-12-11; L1-L4 refitted on the same B_MAIN draws);
+##      marginal-effect plots with 95% bootstrap bands (B_CELL draws, fmid = main text, mid = appendix); missing-data robustness (main_table_robust_*, and a
 ##      --newstate_t=1 build + bootstrapped cell: year t where t - 1 does not exist)
 ##   4. Table 1 and draft figures (main measure, main window)
 ##   5. grid sweep: 236 measures x main window x {fmid, mid} (joint two-stage FE point fits)
@@ -88,8 +89,11 @@ if has 3; then
       --spec="$MAIN_SPEC" --edges_dir=$S2/edges --cell_dir=$PP/main_table/boot/m_$SM --out=$PP/main_table/$SM --cores=$CORES || die "main table $SM failed"
     stamp $PP/main_table/$SM/main_table_wide.csv "$MTS"
   done
-  runR "MARGINAL_EFFECTS_DONE|bootstrap:|Error" R/marginal_effects.R --build=$PP/builds/w${WINDOW_MAIN}_fmid --dump=$O/dumps/long_init_bon$(wtag $WINDOW_MAIN)_relyear_fmid.rds \
-    --positions=$MAINF --spec="$MAIN_SPEC" --edges_dir=$S2/edges --n_boot=$B_CELL --out=$PP/marginal_effects --cores=$CORES || die "marginal effects failed"
+  ## marginal effects: fatal MIDs (main text, $PP/marginal_effects) and all MIDs (appendix, $PP/marginal_effects_mid; PI 2026-12-11)
+  for SM in fmid mid; do MEO=$PP/marginal_effects$([ $SM = mid ] && echo _mid || echo "")
+    runR "MARGINAL_EFFECTS_DONE|bootstrap:|Error" R/marginal_effects.R --build=$PP/builds/w${WINDOW_MAIN}_${SM} --dump=$O/dumps/long_init_bon$(wtag $WINDOW_MAIN)_relyear_${SM}.rds \
+      --positions=$MAINF --spec="$MAIN_SPEC" --edges_dir=$S2/edges --n_boot=$B_CELL --out=$MEO --cores=$CORES || die "marginal effects $SM failed"
+  done
   ## missing-data robustness (PI 2026-11-24): year t when t - 1 does not exist (new states), stage 2 only (stage 1 comes from the run_all dumps);
   ## a --newstate_t=1 build at the main window (fmid) and one bootstrapped cell (B_CELL), Bayesian bootstrap with seed 123. Its dispute list adds
   ## the recovered disputes, so its draws are NOT draw-for-draw identical to the main cell's (re-audit P2)
@@ -161,8 +165,10 @@ fi
 if has 9; then
   SM=fmid; MB=$PP/builds/w${WINDOW_MAIN}_${SM}; MD=$O/dumps/long_init_bon$(wtag $WINDOW_MAIN)_relyear_${SM}.rds; mkdir -p $PP/tex $PP/figures
   runR "TABLE_SUMMARY_DONE|Error" R/table_summary.R --build=$MB --dump=$MD --positions=$MAINF --spec="$MAIN_SPEC" --edges_dir=$S2/edges --out=$PP/tex || die "summary statistics failed"
-  runR "point fit|block|usable|FIG_TIES_DONE|Error" R/fig_ties.R --build=$MB --dump=$MD --positions=$MAINF --spec="$MAIN_SPEC" --edges_dir=$S2/edges \
-    --out=$PP/marginal_effects --n_boot=$B_CELL --cores=$CORES || die "ties figure failed"   # resumes from saved blocks
+  for SMT in fmid mid; do MEO=$PP/marginal_effects$([ $SMT = mid ] && echo _mid || echo "")   # ties figure, fatal (main text) and all MIDs (appendix); resumes from saved blocks
+    runR "point fit|block|usable|FIG_TIES_DONE|Error" R/fig_ties.R --build=$PP/builds/w${WINDOW_MAIN}_${SMT} --dump=$O/dumps/long_init_bon$(wtag $WINDOW_MAIN)_relyear_${SMT}.rds \
+      --positions=$MAINF --spec="$MAIN_SPEC" --edges_dir=$S2/edges --out=$MEO --n_boot=$B_CELL --cores=$CORES || die "ties figure $SMT failed"
+  done
   runR "wrote|skipped|PAPER_FIGURES_DONE|Error" R/paper_figures.R --paper=$PP || die "paper figures failed"
   runR "wrote|TABLES_TEX_DONE|mismatch|Error" R/tables_tex.R --paper=$PP || die "LaTeX tables failed"
   say "9 manuscript tables and figures done ($PP/tex, $PP/figures)"

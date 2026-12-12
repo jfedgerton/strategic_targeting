@@ -16,13 +16,17 @@
 ##   plus a census of the rows the t-1 timing rule and the bbar rule remove (main_table_missingness.csv).
 ## Ties (PI 2026-11-24): the main design has ties to BOTH sides (own side joined and opposing side fought; S2_REF_DESIGN). Robustness, same
 ##   file: (3c) joint model with own-side ties only (S2_REF_DESIGN_OWN, the earlier main design).
-## Usage: Rscript R/main_table.R --build=DIR --dump=FILE --positions=FILE --spec=ID --edges_dir=DIR --cell_dir=DIR --out=DIR [--cores=2] [--n_robust=500]
+## Main-text ladder (PI 2026-12-11), written to main_table_ladder_{long,wide,n}.csv: five joint two-stage FE models on the same disputes (S2_LADDER in
+##   R/lib/s2.R, s1_ladder_terms in R/lib/s2_cell.R): L1 linear gaps; L2 gap surface; L3 + ties to both sides; L4 + stage-1 controls and the directed
+##   stage-2 controls; L5 full (= column 3; its draws are the cell's). L1-L4 are refitted here on the same Bayesian-bootstrap weights (first
+##   N_LADDER draws, default all). theta is interpreted only in L5. Columns (1)-(3) above stay in main_table_long.csv (appendix table).
+## Usage: Rscript R/main_table.R --build=DIR --dump=FILE --positions=FILE --spec=ID --edges_dir=DIR --cell_dir=DIR --out=DIR [--cores=2] [--n_robust=500] [--n_ladder=NB]
 suppressPackageStartupMessages({ library(data.table); library(parallel) })
 for (f in c("s2.R", "s2_fit.R", "sry.R", "s2_cell.R")) source(file.path("R/lib", f))
 args <- commandArgs(trailingOnly = TRUE)
 opt <- function(name, default = NULL) { a <- grep(paste0("^--", name, "="), args, value = TRUE); if (length(a)) sub(paste0("^--", name, "="), "", a) else default }
 BUILD <- opt("build"); DUMPF <- opt("dump"); POSF <- opt("positions"); SPEC <- opt("spec"); EDIR <- opt("edges_dir"); CELL <- opt("cell_dir"); OUT <- opt("out")
-CORES <- as.integer(opt("cores", "2")); N_ROBUST <- as.integer(opt("n_robust", "500")); stopifnot(!is.null(BUILD), !is.null(DUMPF), !is.null(POSF), !is.null(SPEC), !is.null(EDIR), !is.null(CELL), !is.null(OUT))
+CORES <- as.integer(opt("cores", "2")); N_ROBUST <- as.integer(opt("n_robust", "500")); N_LADDER <- opt("n_ladder"); stopifnot(!is.null(BUILD), !is.null(DUMPF), !is.null(POSF), !is.null(SPEC), !is.null(EDIR), !is.null(CELL), !is.null(OUT))
 dir.create(OUT, showWarnings = FALSE, recursive = TRUE); set.seed(123)
 B <- s2_base(BUILD); W_REF <- B$window; dump <- readRDS(DUMPF)
 pz <- readRDS(POSF); key <- as.data.table(pz$key); stopifnot(SPEC %in% colnames(pz$R)); R <- pz$R[, SPEC]
@@ -72,7 +76,8 @@ MNT <- run_draws(MR, function(m) joint_fe_draw(D, dump, XN, B$TS, m, ref_order, 
 ## two-sided percentile-bootstrap p (PI 2026-12-11): 2 x the smaller share of finite draws on either side of 0; p < .10 / .05 / .01 is the same as the
 ## 90 / 95 / 99% percentile interval excluding 0. NA under the same rule as the interval (finite estimate and >= 80% finite draws).
 pboot <- function(M, k, est, nb) { x <- if (is.null(M)) numeric(0) else M[is.finite(M[, k]), k]; if (!is.finite(est) || length(x) < 0.8 * nb) NA_real_ else 2 * min(mean(x < 0), mean(x > 0)) }
-stars <- function(p) ifelse(is.na(p), "", ifelse(p < .01, "***", ifelse(p < .05, "**", ifelse(p < .10, "*", ""))))
+## marks (PI 2026-12-12): + (dagger in LaTeX) p < .10, * p < .05, ** p < .01, *** p < .001; p = pboot (no +1 correction), so *** = no usable draw on the far side of 0
+stars <- function(p) ifelse(is.na(p), "", ifelse(p < .001, "***", ifelse(p < .01, "**", ifelse(p < .05, "*", ifelse(p < .10, "+", "")))))
 ci <- function(M, k, est, nb) { x <- if (is.null(M)) numeric(0) else M[is.finite(M[, k]), k]; if (!is.finite(est) || length(x) < 0.8 * nb) c(NA, NA) else unname(quantile(x, c(.025, .975))) }
 row <- function(col, label, q, est, M, nb = NB) { b <- ci(M, q, est, nb); data.table(column = col, row = label, est = est, lo = b[1], hi = b[2], p_boot = pboot(M, q, est, nb), n_draws = if (is.null(M)) 0L else sum(is.finite(M[, q]))) }
 getP <- function(st, al, ax, g) P[stage == st & alt == al & axis == ax & (is.na(g) & is.na(gap) | gap == g), est]
@@ -95,7 +100,7 @@ for (i in 1:3) { al <- c("A", "B", "O")[i]
   T[[length(T) + 1]] <- row("(3) Joint: stage 2", paste("join", al, "ties to the opposing side"), paste0(al, ":tie_opp"), getP("S2", al, "tie_opp", NA), MJ)
   T[[length(T) + 1]] <- row("(3) Joint: stage 2", paste("join", al, "theta (target trait)"), paste0(al, ":bbar"), getP("S2", al, "theta", NA), MJ) }
 TAB <- rbindlist(T)
-fmt <- function(TB) TB[, cell := ifelse(is.na(lo), sprintf("%.2f", est), sprintf("%.2f [%.2f, %.2f]%s", est, lo, hi, stars(p_boot)))]   # stars: * p < .10, ** p < .05, *** p < .01 (percentile bootstrap); interval is 95%
+fmt <- function(TB) TB[, cell := ifelse(is.na(lo), sprintf("%.2f", est), sprintf("%.2f [%.2f, %.2f]%s", est, lo, hi, stars(p_boot)))]   # marks: + p < .10, * p < .05, ** p < .01, *** p < .001 (percentile bootstrap); interval is 95%
 fmt(TAB); fwrite(TAB, file.path(OUT, "main_table_long.csv"))
 N <- data.table(quantity = c("stage-1 events", "stage-2 disputes, (2) and (3)", "stage-2 candidate rows, (2) and (3)", "joined A", "joined B", "joined O",
                              "stage-2 disputes, all (2b, 3b)", "stage-2 candidate rows, all", "joined A, all", "joined B, all", "joined O, all",
@@ -111,6 +116,40 @@ TH <- rbindlist(lapply(c("A", "B", "O"), function(al) { q <- paste0(al, ":bbar")
 fwrite(TH, file.path(OUT, "main_table_theta.csv"))
 W <- dcast(TAB, row ~ column, value.var = "cell", fill = ""); W <- W[match(unique(TAB$row), row)]   # keep the intended row order
 fwrite(W, file.path(OUT, "main_table_wide.csv"))
+## ---- main-text ladder (PI 2026-12-11): L1-L4 refitted on the first N_LADDER common draws; L5 = column 3 (the cell's point fit and draws) ----
+NL <- if (is.null(N_LADDER)) NB else min(as.integer(N_LADDER), NB); stopifnot(NL >= 1L)
+LAD <- names(S2_LADDER); stopifnot(identical(LAD, paste0("L", 1:5)))
+LADLAB <- c(L1 = "(1) Linear gaps", L2 = "(2) Gap surface", L3 = "(3) + Ties", L4 = "(4) + Dyadic controls", L5 = "(5) Full model")
+PL <- list(); ML <- list()
+for (L in LAD[1:4]) {
+  PL[[L]] <- joint_fe_cell(D, dump, X, B$TS, design = S2_LADDER[[L]], s1t = s1_ladder_terms(dump, L), lean = TRUE)
+  ## the ladder must hold the sample fixed: same joint disputes (finite bbar) and stage-2 rows as the full model (fail loudly otherwise)
+  if (!identical(attr(PL[[L]], "disp_joint"), JS) || PL[[L]]$n_s2_rows[1] != nrow(XJ)) stop("ladder model ", L, " changes the joint sample (", length(attr(PL[[L]], "disp_joint")), " vs ", length(JS), " disputes)")
+  t0 <- Sys.time()
+  ML[[L]] <- run_draws(MM[seq_len(NL)], function(m) joint_fe_draw(D, dump, X, B$TS, m, ref_order, design = S2_LADDER[[L]], s1t = s1_ladder_terms(dump, L), lean = TRUE), boot_names(dump))
+  cat(sprintf("ladder %s: %d of %d draws usable (%.1f min)\n", L, if (is.null(ML[[L]])) 0L else nrow(ML[[L]]), NL, as.numeric(difftime(Sys.time(), t0, units = "mins")))) }
+PL$L5 <- P; ML$L5 <- MJ   # the full model: the cell's point fit and draws (identical to column 3)
+gL <- function(L, st, al, ax, g) { Q <- PL[[L]]; Q[stage == st & alt == al & axis == ax & (is.na(g) & is.na(gap) | gap == g), est] }
+LT <- list()
+for (L in LAD) { nbL <- if (L == "L5") NB else NL
+  for (r in dump$roles) for (k in names(lab_s1)) { ax <- sub("\\..*$", "", k); g <- as.numeric(sub("^[MR]\\.", "", k))
+    LT[[length(LT) + 1]] <- row(LADLAB[[L]], paste(r, lab_s1[[k]]), paste("S1", r, ax, g, sep = "."), gL(L, "S1", r, ax, g), ML[[L]], nbL) }
+  for (al in c("A", "B", "O")) for (k in names(lab_s2)) { ax <- sub("\\..*$", "", k); g <- as.numeric(sub("^[MR]\\.", "", k))
+    LT[[length(LT) + 1]] <- row(LADLAB[[L]], paste("join", al, sprintf(lab_s2[[k]], opp[[al]])), paste("S2", al, ax, g, sep = "."), gL(L, "S2", al, ax, g), ML[[L]], nbL) }
+  for (i in 1:3) { al <- c("A", "B", "O")[i]
+    if (L %in% c("L3", "L4", "L5")) {
+      LT[[length(LT) + 1]] <- row(LADLAB[[L]], paste("join", al, "recruitment ties"), tie0[i], gL(L, "S2", al, "tie_sum", NA), ML[[L]], nbL)
+      LT[[length(LT) + 1]] <- row(LADLAB[[L]], paste("join", al, "ties to the opposing side"), paste0(al, ":tie_opp"), gL(L, "S2", al, "tie_opp", NA), ML[[L]], nbL) }
+    LT[[length(LT) + 1]] <- row(LADLAB[[L]], paste("join", al, "theta (target trait)"), paste0(al, ":bbar"), gL(L, "S2", al, "theta", NA), ML[[L]], nbL) } }
+LTAB <- rbindlist(LT); fmt(LTAB)
+L5c <- LTAB[column == LADLAB[["L5"]]]; C3 <- TAB[column %in% c("(3) Joint: stage 1 within targets", "(3) Joint: stage 2")]
+stopifnot(nrow(L5c) == nrow(C3), isTRUE(all.equal(L5c$est, C3[match(L5c$row, row)]$est)), isTRUE(all.equal(L5c$lo, C3[match(L5c$row, row)]$lo)))   # L5 = column 3
+fwrite(LTAB, file.path(OUT, "main_table_ladder_long.csv"))
+LW <- dcast(LTAB, row ~ column, value.var = "cell", fill = ""); LW <- LW[match(unique(LTAB$row), row)]; fwrite(LW, file.path(OUT, "main_table_ladder_wide.csv"))
+fwrite(data.table(model = LAD, column = unname(LADLAB[LAD]), stage1_terms = vapply(LAD, function(L) paste(s1_ladder_terms(dump, L), collapse = " "), ""),
+                  stage2_terms_A = vapply(LAD, function(L) paste(S2_LADDER[[L]]$A, collapse = " "), ""), draws_attempted = c(rep(NL, 4), NB),
+                  draws_usable = vapply(LAD, function(L) if (is.null(ML[[L]])) 0L else nrow(ML[[L]]), 0L), disputes = length(JS), s2_rows = nrow(XJ), s1_events = P$n_s1_events[1]),
+       file.path(OUT, "main_table_ladder_n.csv"))
 ## ---- missing-data robustness: (2) vs (2b) and (3) vs (3b) side by side ----
 gF <- function(st, al, ax, g) PF[stage == st & alt == al & axis == ax & (is.na(g) & is.na(gap) | gap == g), est]
 gN <- function(st, al, ax, g) PNT[stage == st & alt == al & axis == ax & (is.na(g) & is.na(gap) | gap == g), est]

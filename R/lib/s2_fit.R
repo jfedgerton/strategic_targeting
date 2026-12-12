@@ -82,6 +82,11 @@ surf_contrasts <- function(f) {
     for (ax in c("M", "R")) for (sg in c(1, -1)) {
       a <- setNames(numeric(length(f$b)), names(f$b))
       tt <- paste0(al, ":", pre, c(paste0("d", ax), paste0("d", ax, "2")))
+      ## linear-gap design (ladder L1, PI 2026-12-11): the squared term was never requested, so the contrast is +/- the slope. A requested
+      ## term dropped by the separation rule (f$drops) still gives NA below.
+      if (!(paste0(pre, "d", ax, "2") %in% c(f$design[[al]], f$drops[[al]])) && tt[1] %in% names(a)) {
+        a[tt[1]] <- sg; est <- sum(a * f$b); se <- if (!is.null(f$V)) sqrt(max(drop(t(a) %*% f$V %*% a), 0)) else NA_real_
+        out[[length(out) + 1L]] <- data.table(alt = al, axis = ax, gap = sg, est = est, se = se, status = "ok (linear)"); next }
       if (!all(tt %in% names(a))) { out[[length(out) + 1L]] <- data.table(alt = al, axis = ax, gap = sg, est = NA_real_, se = NA_real_, status = "term dropped"); next }   # GPT P2-3: a dropped term is not an estimated zero
       a[tt[1]] <- sg; a[tt[2]] <- 1
       est <- sum(a * f$b); se <- if (!is.null(f$V)) sqrt(max(drop(t(a) %*% f$V %*% a), 0)) else NA_real_
