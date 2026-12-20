@@ -374,7 +374,7 @@ base_rows <- if (BASE_RUN) run_spec("BASELINE|igo_pagerank_build|pr", dRb) else 
 todo <- seq_len(ncol(Rm)); if (MAX_SPECS > 0) todo <- todo[seq_len(min(MAX_SPECS, length(todo)))]
 ## GPT review P2-5: eligibility is decided per fit by make_dR() on the years this fit needs; the all-years flag from 21 is metadata only
 ok_id <- rep(TRUE, length(todo))
-logf("positions %s: %d specs (%d constant in >= 5%% of all years, metadata only; eligibility checked on the years each fit uses)", basename(POSF), length(todo), sum(!specs$identified[todo]))
+logf("positions %s: %d specs (%d constant in >= 5%% of all years, metadata only; eligibility checked on the years each fit uses)", basename(POSF), length(todo), if (is.null(specs$identified)) NA_integer_ else sum(!specs$identified[todo]))   # sets built from book/grid files carry no identified flag
 t0 <- Sys.time()
 one <- function(k) tryCatch({ r <- run_spec(colnames(Rm)[k], make_dR(Rm[, k])); if (MERROR != "none") r <- rbind(r, row_out(colnames(Rm)[k], "M1", "merror_rank_cor", me_rank(Rm[, k]))); r },
                             error = function(e) row_out(colnames(Rm)[k], if (grepl("^position constant", conditionMessage(e))) "SKIPPED" else "ERROR", conditionMessage(e)))
