@@ -37,8 +37,9 @@ This is the convention of `R/07_fit_sweep.R` and `R/main_table.R`.
 
 ## Consistency rule
 - A hypothesis is **directionally consistent** if at least 80% of the specifications that score it have the predicted sign on the point estimate.
-- The share significant (bootstrap p < .05) is reported alongside, but is not part of the rule.
+- The share significant (|z| > 1.96, clustered SEs in the sweep; bootstrap p < .05 for the named cells) is reported alongside, but is not part of the rule.
 - For each hypothesis, specifications with the opposite sign are listed, named by the dimension that drives the flip.
 
 ## Change log
 - 2026-12-19: drafted.
+- 2026-12-19 (GPT review G-027): in the full sweep, "significant" means |z| > 1.96 on the cells' two-way clustered SEs (the sweep is point fits). Bootstrap p-values are reported for the named cells (main book measure and its IGO-hyperedge counterpart). H3c is scored on the role-difference contrasts that joint_fe_cell now writes (alt `coal-bil`, `coal1-bil`, `coal2p-bil`).

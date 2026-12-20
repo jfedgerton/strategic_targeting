@@ -19,7 +19,7 @@ check("2 stage-2 inputs rebuilt from the main measure reproduce the build's ties
 res <- joint_fe_cell(D, dump, X, B$TS)
 J <- readRDS(file.path(a[5], "joint_fe.rds"))
 th_ref <- J$F_t$b[c("A:bbar", "B:bbar", "O:bbar")]
-check("3 cell theta equals R/s2_03_joint_fe.R (main measure)", isTRUE(all.equal(unname(res[axis == "theta", est]), unname(th_ref), tolerance = 1e-5)))
+check("3 cell theta equals R/s2_03_joint_fe.R (main measure)", isTRUE(all.equal(unname(res[stage == "S2" & axis == "theta", est]), unname(th_ref), tolerance = 1e-5)))
 s1r <- J$S1C[model == "target FE"]
 check("3 cell stage-1 FE contrasts equal R/s2_03_joint_fe.R", isTRUE(all.equal(res[stage == "S1", est], s1r$est, tolerance = 1e-5)))
 ## audit P1: a non-main measure must carry its OWN centrality controls and ties, not the main measure's

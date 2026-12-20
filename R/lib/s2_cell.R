@@ -99,6 +99,12 @@ s1_vc3w <- function(m, dd) { cl <- function(g) { Dd <- rowsum(residuals(m, type 
 s1_vc2w <- function(m, dd) { cl <- function(g) { Dd <- rowsum(residuals(m, type = "dfbeta", weighted = TRUE), g, reorder = FALSE); crossprod(Dd) }
   V <- cl(dd$init) + cl(dd$disp) - cl(dd$init_disp); e <- eigen(V, symmetric = TRUE)
   if (any(e$values < 0)) V <- e$vectors %*% diag(pmax(e$values, 0)) %*% t(e$vectors); dimnames(V) <- list(names(coef(m)), names(coef(m))); V }
+## role differences (PI 2026-12-19, H3c / H2 differences): each non-bilateral role minus "bil", same contrasts as s1_contrasts; alt = "<role>-bil"
+s1_diff_contrasts <- function(b, V, roles) { out <- list(); if (!("bil" %in% roles)) return(NULL)
+  for (r in setdiff(roles, "bil")) for (ax in c("M", "R")) for (sg in c(1, -1)) { a <- setNames(numeric(length(b)), names(b))
+    for (rr in c(r, "bil")) { w <- if (rr == "bil") -1 else 1; a[paste0("d", ax, "_", rr)] <- w * sg; if (paste0("d", ax, "2_", rr) %in% names(b)) a[paste0("d", ax, "2_", rr)] <- w }
+    out[[length(out) + 1L]] <- data.table(stage = "S1", alt = paste0(r, "-bil"), axis = ax, gap = sg, est = sum(a * b), se = if (is.null(V)) NA_real_ else sqrt(max(drop(t(a) %*% V %*% a), 0))) }
+  rbindlist(out) }
 s1_contrasts <- function(b, V, roles) { out <- list()
   for (r in roles) for (ax in c("M", "R")) for (sg in c(1, -1)) { a <- setNames(numeric(length(b)), names(b)); stopifnot(paste0("d", ax, "_", r) %in% names(b))
     a[paste0("d", ax, "_", r)] <- sg; if (paste0("d", ax, "2_", r) %in% names(b)) a[paste0("d", ax, "2_", r)] <- 1   # linear-gap model (ladder L1): no squared term, contrast = +/- the slope
@@ -161,7 +167,7 @@ tie_opp_terms <- function(design) vapply(c("A", "B", "O"), function(al) { t <- g
 ## ---- the joint two-stage FE model on one cell ------------------------------------------------------------------------------------------
 ## returns a long table: stage-1 FE contrasts (two-way SE), stage-2 surface contrasts and theta (two-way SE conditional on bbar), counts
 ## s1t: stage-1 term set (ladder models; NULL = full model). lean = TRUE skips the between-target fits (S1NF, S1NFT), which do not depend on the ladder model
-joint_fe_cell <- function(D, dump, X, TS, design = S2_REF_DESIGN, fill_b = FALSE, s1t = NULL, lean = FALSE, s2alone = TRUE) {   # s2alone (PI 2026-12-19): skip the stage-2-alone fit where it would repeat another model's (same stage-2 rows and design)   # fill_b: robustness, targets without a repeat-target FE get b = 0 (the mean)
+joint_fe_cell <- function(D, dump, X, TS, design = S2_REF_DESIGN, fill_b = FALSE, s1t = NULL, lean = FALSE, s2alone = FALSE) {   # s2alone (PI 2026-12-19): skip the stage-2-alone fit where it would repeat another model's (same stage-2 rows and design)   # fill_b: robustness, targets without a repeat-target FE get b = 0 (the mean)
   ch <- D[chosen == 1L]; NCH0 <- sort(table(ch$c2), decreasing = TRUE); REP <- names(NCH0)[NCH0 >= 2]
   s1 <- if (is.null(s1t)) s1_fit_fe(D, dump, names(NCH0)) else s1_fit_fe(D, dump, names(NCH0), terms = s1t); b1 <- coef(s1$m); keep <- !grepl("^tfe", names(b1)); V1 <- s1_vc2w(s1$m, s1$dd)
   bfe <- b1[!keep]; names(bfe) <- sub("^tfe", "", names(bfe)); bfe <- c(setNames(0, levels(s1$dd$tfe)[1]), bfe)   # the reference level actually used by the fit
@@ -178,7 +184,8 @@ joint_fe_cell <- function(D, dump, X, TS, design = S2_REF_DESIGN, fill_b = FALSE
   tie <- rbind(tie, data.table(stage = "S2", alt = c("A", "B", "O"), axis = "tie_opp", gap = NA_real_, est = unname(ifelse(is.na(to), NA_real_, F_t$b[to])), se = unname(ifelse(is.na(to), NA_real_, seo[to]))))
   nf <- NULL; TT <- paste0("tie_", dump$roles); nft <- NULL
   if (!lean) { mN <- s1_fit_nofe(D, dump); kN <- names(coef(mN)) %in% s1_terms(dump)
-    nf <- s1_contrasts(coef(mN)[kN], s1_vc3w(mN, D)[kN, kN], dump$roles)[, stage := "S1NF"] }   # between targets (main stage-1 comparison)
+    VN <- s1_vc3w(mN, D)[kN, kN]; nf <- s1_contrasts(coef(mN)[kN], VN, dump$roles)[, stage := "S1NF"]   # between targets (main stage-1 comparison)
+    nfd <- s1_diff_contrasts(coef(mN)[kN], VN, dump$roles); if (!is.null(nfd)) nf <- rbind(nf, nfd[, stage := "S1NF"]) }
   if (!lean && all(TT %in% names(D))) {   # robustness: between targets + the initiator-target composite tie
     mT <- s1_fit_nofe(D, dump, TT); VT <- s1_vc3w(mT, D); kT <- names(coef(mT)) %in% s1_terms(dump)
     nft <- rbind(s1_contrasts(coef(mT)[kT], VT[kT, kT], dump$roles)[, stage := "S1NFT"],
@@ -188,15 +195,16 @@ joint_fe_cell <- function(D, dump, X, TS, design = S2_REF_DESIGN, fill_b = FALSE
       tt <- paste0("O:cO_d", ax, c("", "2")); if (!all(tt %in% names(F_t$b))) return(data.table(stage = "S2C", alt = "O", axis = ax, gap = sg, est = NA_real_, se = NA_real_))
       a <- setNames(numeric(length(F_t$b)), names(F_t$b)); a[tt[1]] <- sg; a[tt[2]] <- 1
       data.table(stage = "S2C", alt = "O", axis = ax, gap = sg, est = sum(a * F_t$b), se = sqrt(max(drop(t(a) %*% F_t$V %*% a), 0))) })))) }
-  s2a <- NULL   # stage 2 alone (PI 2026-12-19): the same design without bbar, on the joint model's rows
-  if (!lean && s2alone) { F_a <- fit_mnl(X1, design, "cell_s2alone"); sea <- sqrt(diag(F_a$V))
+  s2a <- if (!lean && s2alone) data.table(stage = "S2ALONE", alt = NA_character_, axis = "failed", gap = NA_real_, est = NA_real_, se = NA_real_) else NULL   # replaced below when the fit succeeds
+  F_a <- if (!lean && s2alone) tryCatch(fit_mnl(X1, design, "cell_s2alone"), error = function(e) { message("stage-2 alone failed: ", conditionMessage(e)); NULL }) else NULL   # GPT G-029: keep the joint rows
+  if (!is.null(F_a)) { sea <- sqrt(diag(F_a$V))
     s2a <- rbind(surf_contrasts(F_a)[, .(stage = "S2ALONE", alt, axis, gap, est, se)],
                  data.table(stage = "S2ALONE", alt = c("A", "B", "O"), axis = "tie_sum", gap = NA_real_, est = unname(F_a$b[tq]), se = unname(sea[tq])),
                  data.table(stage = "S2ALONE", alt = c("A", "B", "O"), axis = "tie_opp", gap = NA_real_, est = unname(ifelse(is.na(to), NA_real_, F_a$b[to])), se = unname(ifelse(is.na(to), NA_real_, sea[to]))))
     if ("cO_dM" %in% design$O) for (ax in c("M", "R")) for (sg in c(1, -1)) { tt <- paste0("O:cO_d", ax, c("", "2"))
       a <- setNames(numeric(length(F_a$b)), names(F_a$b)); if (!all(tt %in% names(a))) next; a[tt[1]] <- sg; a[tt[2]] <- 1
       s2a <- rbind(s2a, data.table(stage = "S2ALONEC", alt = "O", axis = ax, gap = sg, est = sum(a * F_a$b), se = sqrt(max(drop(t(a) %*% F_a$V %*% a), 0)))) } }
-  out <- rbind(s1_contrasts(b1[keep], V1[keep, keep], dump$roles), nf, nft, sc, th, tie, cc, s2a)
+  out <- rbind(s1_contrasts(b1[keep], V1[keep, keep], dump$roles), s1_diff_contrasts(b1[keep], V1[keep, keep], dump$roles), nf, nft, sc, th, tie, cc, s2a)
   out[, `:=`(n_s1_events = nrow(ch), n_s2_rows = F_t$n, n_s2_A = sum(X1$y == "A"), n_s2_B = sum(X1$y == "B"), n_s2_O = sum(X1$y == "orig"))]
   setattr(out, "disp_joint", sort(unique(X1$dispnum)))   # the joint model's disputes (finite bbar); main_table fits stage 2 alone on these
   out

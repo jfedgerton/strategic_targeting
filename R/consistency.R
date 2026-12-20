@@ -8,12 +8,13 @@
 ## Significance uses the cells' analytic (two-way clustered) SEs; the bootstrap is reported separately for the named cells.
 ## Outputs (--out): consistency_cells.csv (one row per cell x hypothesis x estimation), consistency_by_hypothesis.csv / .tex,
 ##   consistency_flips.csv (predicted-sign share by dimension), consistency_named.csv (main and IGO-hyperedge measures), fig_speccurve.pdf
-## Usage: Rscript R/consistency.R --sweep_root=DIR --directions=docs/consistency_directions.md --main_spec=ID --hyper_spec=ID --main_window=1 --out=DIR
+## Usage: Rscript R/consistency.R --sweep_root=DIR --directions=docs/consistency_directions.md --main_spec=ID --hyper_spec=ID [--status=complete|incomplete] --out=DIR
 suppressPackageStartupMessages({ library(data.table); library(ggplot2) })
 args <- commandArgs(trailingOnly = TRUE)
 opt <- function(name, default = NULL) { a <- grep(paste0("^--", name, "="), args, value = TRUE); if (length(a)) sub(paste0("^--", name, "="), "", a) else default }
-ROOT <- opt("sweep_root"); DIRF <- opt("directions"); MAINS <- opt("main_spec"); HYPS <- opt("hyper_spec"); MW <- as.integer(opt("main_window", "1")); OUT <- opt("out")
-stopifnot(!is.null(ROOT), dir.exists(ROOT), !is.null(OUT), file.exists(DIRF), !is.null(MAINS), !is.null(HYPS), is.finite(MW))
+STATUS <- opt("status", "complete"); stopifnot(STATUS %in% c("complete", "incomplete"))   # GPT G-028
+ROOT <- opt("sweep_root"); DIRF <- opt("directions"); MAINS <- opt("main_spec"); HYPS <- opt("hyper_spec"); OUT <- opt("out")
+stopifnot(!is.null(ROOT), dir.exists(ROOT), !is.null(OUT), file.exists(DIRF), !is.null(MAINS), !is.null(HYPS))
 dir.create(OUT, showWarnings = FALSE, recursive = TRUE)
 set.seed(123)
 
@@ -25,6 +26,7 @@ HYP <- rbindlist(list(
   data.table(hyp = "H2b", label = "Coalitions avoid weaker targets",                      alt = "coal", axis = "M", gap =  1, sign = -1, stage1 = TRUE),
   data.table(hyp = "H3a", label = "Coalitions avoid more central targets",                alt = "coal", axis = "R", gap = -1, sign = -1, stage1 = TRUE),
   data.table(hyp = "H3b", label = "Coalitions favour less central targets",               alt = "coal", axis = "R", gap =  1, sign =  1, stage1 = TRUE),
+  data.table(hyp = "H3c", label = "Centrality penalises coalitions more than bilateral initiators", alt = "coal-bil", axis = "R", gap = -1, sign = -1, stage1 = TRUE),
   data.table(hyp = "H4",  label = "Ties to the attacker deter defence",                   alt = "B",    axis = "tie_opp", gap = NA, sign = -1, stage1 = FALSE),
   data.table(hyp = "H5",  label = "Ties to the attacker recruit originators",             alt = "O",    axis = "tie_sum", gap = NA, sign =  1, stage1 = FALSE),
   data.table(hyp = "H6a", label = "Attacker-side joiners avoid the side facing a stronger target", alt = "A", axis = "M", gap = -1, sign = -1, stage1 = FALSE),
@@ -39,7 +41,8 @@ C <- rbindlist(lapply(files, function(f) { x <- fread(f); rel <- strsplit(sub(pa
   x[, model := rel[1]]; x }), fill = TRUE)
 stopifnot(all(c("stage", "alt", "axis", "gap", "est", "se", "status", "spec_id", "positions_file", "window", "sample", "model") %in% names(C)))
 cen <- unique(C[, .(model, window, sample, positions_file, spec_id, status)])[, .N, by = .(model, status)]
-cat("cell census by model and status:\n"); print(dcast(cen, model ~ status, value.var = "N", fill = 0))
+cat("cell census by model and status:\n"); print(dcast(cen, model ~ status, value.var = "N", fill = 0)); fwrite(dcast(cen, model ~ status, value.var = "N", fill = 0), file.path(OUT, "consistency_census.csv"))
+if (STATUS == "incomplete") { writeLines("The sweep had gaps (ERROR / INVALID / FAILED cells): every summary in this folder is PROVISIONAL; see consistency_census.csv.", file.path(OUT, "INCOMPLETE.txt")); cat("WARNING: summarising an INCOMPLETE sweep\n") } else unlink(file.path(OUT, "INCOMPLETE.txt"))
 C <- C[status == "OK"]; C[, gap := as.numeric(gap)]
 
 ## ---- score every cell x hypothesis x estimation ----
@@ -52,12 +55,13 @@ score <- function(h) {
     if (h$axis == "theta" && stg != "S2") next
     x <- C[!grepl("^C", model) & stage == stg & alt == h$alt & axis == h$axis & (is.na(h$gap) | gap == h$gap)]
     if (!h$stage1) x <- rbind(x, C[grepl("^C", model) & stage == stg & alt == h$alt & axis == h$axis & (is.na(h$gap) | gap == h$gap)])   # stage 2 is scored for C as well
-    if (h$stage1 && h$alt == "coal") {   # model B: the coalition hypotheses are scored separately for 1-partner and 2+-partner coalitions
-      xb <- C[grepl("^B", model) & stage == stg & alt %in% c("coal1", "coal2p") & axis == h$axis & gap == h$gap]
+    if (h$stage1 && h$alt %in% c("coal", "coal-bil")) {   # model B: the coalition hypotheses are scored separately for 1-partner and 2+-partner coalitions
+      balt <- if (h$alt == "coal") c("coal1", "coal2p") else c("coal1-bil", "coal2p-bil")
+      xb <- C[grepl("^B", model) & stage == stg & alt %in% balt & axis == h$axis & gap == h$gap]
       if (nrow(xb)) { xb[, model := paste0(model, ":", alt)]; x <- rbind(x, xb) } }
     if (nrow(x)) out[[length(out) + 1L]] <- x[, .(model, window, sample, positions_file, spec_id, est, se, estimation = en)] }
   ## model C: H2 / H3 on originator entry against the primary initiator - target gap (H1 not scored)
-  if (h$stage1 && h$alt == "coal") for (en in c("joint", "stage2_alone")) { stg <- if (en == "joint") "S2C" else "S2ALONEC"
+  if (h$stage1 && h$alt == "coal" && h$gap == -1) for (en in c("joint", "stage2_alone")) {   # review F4: C scores H2a / H3a only (docs) stg <- if (en == "joint") "S2C" else "S2ALONEC"
     x <- C[grepl("^C", model) & stage == stg & alt == "O" & axis == h$axis & gap == h$gap]
     if (nrow(x)) out[[length(out) + 1L]] <- x[, .(model, window, sample, positions_file, spec_id, est, se, estimation = paste0(en, "_recruitment"))] }
   r <- rbindlist(out); if (!nrow(r)) return(NULL)
@@ -66,13 +70,13 @@ S <- rbindlist(lapply(seq_len(nrow(HYP)), function(i) score(HYP[i])))
 S <- S[is.finite(est)]
 S[, `:=`(z = est / se, right_sign = sign(est) == sign)]
 S[, `:=`(sig_right = is.finite(z) & abs(z) > 1.96 & right_sign, sig_wrong = is.finite(z) & abs(z) > 1.96 & !right_sign)]
-S[, igo := fifelse(grepl("^Graw_hyper|^G[a-z0-9]+_hyper", spec_id), "hyperedge", fifelse(grepl("^G[a-z0-9]+_cos", spec_id), "cosine", "count / other"))]
+S[, igo := fifelse(grepl("^G[a-z0-9]+_hyper", spec_id), "hyperedge", fifelse(grepl("^G[a-z0-9]+_cos", spec_id), "cosine", fifelse(grepl("igo", spec_id), "count", "no IGO layer")))]   # review F8
 fwrite(S, file.path(OUT, "consistency_cells.csv"))
 
 ## ---- summaries ----
 BY <- S[, .(n_specs = .N, share_right_sign = mean(right_sign), share_sig_right = mean(sig_right), share_sig_wrong = mean(sig_wrong),
             median_est = median(est)), by = .(hyp, label, model, estimation)][order(hyp, model, estimation)]
-BY[, consistent := share_right_sign >= 0.80]
+BY[, consistent := share_right_sign >= 0.80]; BY[, sweep_status := STATUS]
 fwrite(BY, file.path(OUT, "consistency_by_hypothesis.csv"))
 FL <- rbindlist(lapply(c("window", "sample", "positions_file", "igo"), function(dm)
   S[, .(n = .N, share_right_sign = mean(right_sign), share_sig_wrong = mean(sig_wrong)), by = c("hyp", "model", "estimation", dm)][, dimension := dm][, level := as.character(get(dm))][, (dm) := NULL]), fill = TRUE)
@@ -88,13 +92,12 @@ lines <- c("\\begin{table}[!htbp]\\centering\\small", "\\caption{Directional con
            paste0("\\begin{tabular}{ll", strrep("c", length(mods)), "}"), "\\hline",
            paste0("Hypothesis & Estimation & ", paste(gsub("_", "\\\\_", mods), collapse = " & "), " \\\\"), "\\hline",
            apply(tw, 1, function(r) paste0(r[["hyp"]], " & ", gsub("_", " ", r[["estimation"]]), " & ", paste(r[mods], collapse = " & "), " \\\\")),
-           "\\hline", paste0("\\multicolumn{", 2 + length(mods), "}{p{0.95\\linewidth}}{\\footnotesize Share of specifications whose point estimate has the predicted sign; in parentheses the share significant in the predicted direction (two-way clustered SEs, $|z| > 1.96$). A hypothesis is directionally consistent when the first share is at least 0.80.}\\\\"),
+           "\\hline", paste0("\\multicolumn{", 2 + length(mods), "}{p{0.95\\linewidth}}{\\footnotesize Share of specifications whose point estimate has the predicted sign; in parentheses the share significant in the predicted direction (clustered SEs: three-way for stage 1, two-way for stage 2, $|z| > 1.96$; the dispute bootstrap is reported for the named cells). A hypothesis is directionally consistent when the first share is at least 0.80.}\\\\"),
            "\\end{tabular}", "\\end{table}")
 writeLines(lines, file.path(OUT, "consistency_by_hypothesis.tex"))
 
 ## ---- specification curves (joint estimation; model C recruitment rows for H2 / H3) ----
-P <- S[estimation %in% c("joint", "joint_recruitment", "joint_stage1")]
-P <- P[!(estimation == "joint_stage1" & grepl("^C", model))]
+P <- S[estimation %in% c("joint", "joint_recruitment", "stage1_alone")]   # review F7: stage-1 hypotheses on the between-target S1NF (the doc's main statistic)
 P[, family := sub("_(dispwt|dropcoal)", "", model)]   # A, B:coal1, B:coal2p, C (colour)
 P[, frame := fifelse(grepl("_dispwt", model), "dispute-weighted", fifelse(grepl("_dropcoal", model), "top-6 coalition disputes dropped", "main"))]   # shape
 P[, rk := frank(est, ties.method = "first"), by = .(hyp, model, estimation)]

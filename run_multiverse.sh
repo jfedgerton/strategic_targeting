@@ -85,8 +85,9 @@ fi
 
 ## ---- 3. directional-consistency summary ----
 if has 3; then
-  runR "CONSISTENCY_DONE|consistent|Error" R/consistency.R --sweep_root=$MV/sweep --directions=docs/consistency_directions.md --main_spec="$MAIN_SPEC" \
-    --hyper_spec='Graw_hyper_book|igo+def+off+dca+pta|pr' --main_window=$WINDOW_MAIN --out=$MV/summary || die "consistency summary failed"
+  ST="complete"; [ -n "$GAPS" ] && ST="incomplete"   # GPT G-028: a summary of a sweep with gaps is marked provisional
+  runR "CONSISTENCY_DONE|consistent|INCOMPLETE|Error" R/consistency.R --status=$ST --sweep_root=$MV/sweep --directions=docs/consistency_directions.md --main_spec="$MAIN_SPEC" \
+    --hyper_spec='Graw_hyper_book|igo+def+off+dca+pta|pr' --out=$MV/summary || die "consistency summary failed"
   say "3 consistency summary done"
 fi
 [ -z "$GAPS" ] && say "MULTIVERSE_DONE" || { say "MULTIVERSE_DONE_WITH_GAPS:$GAPS (rerun the same command to retry)"; exit 3; }

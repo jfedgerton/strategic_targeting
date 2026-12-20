@@ -37,8 +37,13 @@ mm <- function(x, yr) { o <- numeric(length(x)); for (ix in split(seq_along(x), 
 w <- fread(file.path(DB, "cow_igo_state_year_formatv3.csv.gz")); cols <- setdiff(names(w), c("ccode", "year", "state"))
 ## Book IGO rule for 1990 (revised book edges, PI 2026-12-19; same rule as R/01_build_layers.R): 260 takes 255's 1990 memberships;
 ## 265, 678 and 680 keep their own 1989 memberships (COW codes only the unified states in 1990)
-if (!nrow(w[ccode == 260 & year == 1990])) w <- rbind(w, w[ccode == 255 & year == 1990][, ccode := 260L], fill = TRUE)
-for (s in c(265L, 678L, 680L)) if (!nrow(w[ccode == s & year == 1990])) w <- rbind(w, w[ccode == s & year == 1989][, year := 1990L], fill = TRUE)
+## eligibility as in the dyadic fix: no 1990 row, or a 1990 row with no full membership (decided before any fix)
+nomem <- function(s) { x <- w[ccode == s & year == 1990L]; !nrow(x) || !any(as.matrix(x[, ..cols]) == 1, na.rm = TRUE) }
+elig <- vapply(c(260L, 265L, 678L, 680L), nomem, TRUE); names(elig) <- c("260", "265", "678", "680")
+src90 <- list(`260` = c(255L, 1990L), `265` = c(265L, 1989L), `678` = c(678L, 1989L), `680` = c(680L, 1989L))
+for (st in names(src90)[elig]) { s <- as.integer(st); sr <- src90[[st]]
+  w <- rbind(w[!(ccode == s & year == 1990L)], w[ccode == sr[1] & year == sr[2]][, `:=`(ccode = s, year = 1990L)], fill = TRUE) }
+cat(sprintf("IGO 1990 fix (state-year file): applied to %s\n", paste(names(src90)[elig], collapse = ", ")))
 stopifnot(!anyDuplicated(w[, .(ccode, year)]), all(c(260L, 265L, 678L, 680L) %in% w[year == 1990, ccode]))
 ig <- list()
 for (yr in sort(unique(DY$year))) { x <- w[year == yr]; if (!nrow(x)) next
@@ -49,8 +54,6 @@ for (yr in sort(unique(DY$year))) { x <- w[year == yr]; if (!nrow(x)) next
   ix <- which(upper.tri(sh), arr.ind = TRUE); c1 <- as.integer(rownames(B)[ix[, 1]]); c2 <- as.integer(rownames(B)[ix[, 2]])
   ig[[length(ig) + 1]] <- data.table(ccode1 = pmin(c1, c2), ccode2 = pmax(c1, c2), year = yr, cnt = sh[ix], cs = cs[ix], hy = hy[ix]) }
 ig <- rbindlist(ig); stopifnot(!anyDuplicated(ig[, .(ccode1, ccode2, year)]))
-## a predecessor and its own successor share no tie in 1990 (same state; the dyadic layer has none either, R/01_build_layers.R)
-ig[year == 1990L & paste(ccode1, ccode2) %in% c("255 260", "255 265", "678 679", "679 680"), `:=`(cnt = 0, cs = 0, hy = 0)]
 DY <- merge(DY, ig, by = c("ccode1", "ccode2", "year"), all.x = TRUE); setorder(DY, year, ccode1, ccode2)
 for (v in c("cnt", "cs", "hy")) set(DY, which(is.na(DY[[v]])), v, 0)
 ## igo_count is the book / main layer itself (layers_dy igo = peacesciencer cow_igo_ndy dyadic counts, identical to the book layer_igo), so the
@@ -59,7 +62,12 @@ for (v in c("cnt", "cs", "hy")) set(DY, which(is.na(DY[[v]])), v, 0)
 lay0 <- as.data.table(readRDS(a[1]))[, .(ccode1, ccode2, year, igo)]; DY <- merge(DY, lay0, by = c("ccode1", "ccode2", "year")); setorder(DY, year, ccode1, ccode2)
 cat(sprintf("IGO count, state-year file vs dyadic layer: dyad-years differing %d of %d (max |diff| %g); within-year correlation min %.4f\n",
             DY[, sum(cnt != igo)], nrow(DY), DY[, max(abs(cnt - igo))], DY[, .(r = suppressWarnings(cor(cnt, igo))), by = year][is.finite(r), min(r)]))
-stopifnot(DY[, mean(cnt != igo)] < 0.05, DY[, max(abs(cnt - igo))] <= 5)
+## review F1: the 1990 IGO fix builds the predecessor states' dyads differently in the dyadic layer (own 1989 ties; partners new in 1990 get
+## none) and in the state-year file (1989 memberships against the partner's 1990 memberships); those dyads are reported and left out of the check
+fx <- DY[year == 1990L & (ccode1 %in% c(260L, 265L, 678L, 680L) | ccode2 %in% c(260L, 265L, 678L, 680L))]
+cat(sprintf("IGO 1990 fixed dyads: %d; count differs in %d (max |diff| %g); excluded from the release check\n", nrow(fx), fx[, sum(cnt != igo)], fx[, max(abs(cnt - igo))]))
+DYc <- DY[!(year == 1990L & (ccode1 %in% c(260L, 265L, 678L, 680L) | ccode2 %in% c(260L, 265L, 678L, 680L)))]
+stopifnot(DYc[, mean(cnt != igo)] < 0.05, DYc[, max(abs(cnt - igo))] <= 5); rm(DYc, fx)
 DY[, `:=`(igo_count = mm(igo, year), igo_cos = mm(cs, year), igo_hyper = mm(hy, year))][, c("cnt", "cs", "hy", "igo") := NULL]
 
 ## ---- PTA depth (book 04_pta_desta_costly.R + predecessor mapping) ----

@@ -14,7 +14,7 @@ opt <- function(name, default = NULL) { a <- grep(paste0("^--", name, "="), args
 known <- c("build", "dump", "edges_dir", "out", "positions", "validation", "set", "chunk", "cores", "max_cells", "design", "s2alone", "specs")
 fl <- sub("^--([a-z_]+)=.*$", "\\1", args); if (any(!fl %in% known) || anyDuplicated(fl)) stop("unknown or duplicated option: ", paste(fl, collapse = " "))
 BUILD <- opt("build"); DUMPF <- opt("dump"); EDIR <- opt("edges_dir"); OUT <- opt("out"); POSF <- strsplit(opt("positions", ""), ",")[[1]]
-DESIGN <- opt("design", "ref"); stopifnot(DESIGN %in% c("ref", "C")); S2ALONE <- opt("s2alone", "1") == "1"; ONLYSPECS <- if (is.null(opt("specs"))) NULL else strsplit(opt("specs"), ";", fixed = TRUE)[[1]]   # named measures only (robustness frames)   # PI 2026-12-19: "C" = model C (pooled stage-1 dump + S2_DESIGN_C)
+DESIGN <- opt("design", "ref"); stopifnot(DESIGN %in% c("ref", "C")); S2ALONE <- opt("s2alone", "0") == "1"; ONLYSPECS <- if (is.null(opt("specs"))) NULL else strsplit(opt("specs"), ";", fixed = TRUE)[[1]]   # named measures only (robustness frames)   # PI 2026-12-19: "C" = model C (pooled stage-1 dump + S2_DESIGN_C)
 VAL <- opt("validation"); SET <- opt("set", "all"); CHUNK <- as.integer(opt("chunk", "50")); CORES <- as.integer(opt("cores", "4")); MAXC <- as.integer(opt("max_cells", "0"))
 stopifnot(!is.null(BUILD), !is.null(DUMPF), !is.null(EDIR), !is.null(OUT), length(POSF) > 0, all(file.exists(POSF)), SET %in% c("all", "plausible"), SET == "all" || !is.null(VAL))
 dir.create(OUT, showWarnings = FALSE, recursive = TRUE)
@@ -35,6 +35,10 @@ edge_file_of <- function(f) { b <- sub("\\.rds$", "", basename(f)); if (startsWi
 FPF <- c(s2_code_files(RD), script = normalizePath(this_file), s2_build_files(BUILD, "build"), dump = DUMPF, setNames(POSF, paste0("pos:", basename(POSF))),
          setNames(vapply(POSF, edge_file_of, ""), paste0("edges:", basename(vapply(POSF, edge_file_of, "")))), if (!is.null(VAL)) c(validation = VAL))
 s2_fingerprint_check(OUT, FPF[!duplicated(names(FPF))])
+## review F10: the model settings are part of an output folder's identity (not hashed files): a folder records them once and refuses others
+mf <- file.path(OUT, "model_settings.txt"); ms <- sprintf("design=%s | s2alone=%s | specs=%s", DESIGN, S2ALONE, if (is.null(ONLYSPECS)) "all" else paste(ONLYSPECS, collapse = ";"))
+if (file.exists(mf)) { if (!identical(readLines(mf), ms)) stop(sprintf("%s was produced with other model settings (%s); use a new --out", OUT, readLines(mf))) } else writeLines(ms, mf)
+if (!is.null(ONLYSPECS) && !any(vapply(POSF, function(f) any(ONLYSPECS %in% colnames(readRDS(f)$R)), TRUE))) stop("--specs matched no measure in the positions files")
 PLAUS <- if (SET == "plausible") { v <- fread(VAL); v[plausible == TRUE, paste(basename(file), spec_id)] } else NULL
 
 one_cell <- function(spec, R, key, arm) {
@@ -56,7 +60,7 @@ for (pf in POSF) {
   arm <- arm_of(pf); pz <- readRDS(pf); key <- as.data.table(pz$key); specs <- colnames(pz$R)
   if (startsWith(basename(pf), "positions_core_G")) grid_check_provenance(pz, file.path(EDIR, "grid_layers.rds"))   # GPT P2-5
   if (!is.null(PLAUS)) specs <- specs[paste(basename(pf), specs) %in% PLAUS]
-  if (!is.null(ONLYSPECS)) specs <- intersect(specs, ONLYSPECS)
+  if (!is.null(ONLYSPECS)) specs <- intersect(specs, ONLYSPECS)   # a positions file without a named measure is skipped; the whole call must match >= 1 (checked below)
   if (MAXC > 0) specs <- head(specs, MAXC)
   if (!length(specs)) { logf("%s: no measures selected", basename(pf)); next }
   ch <- split(specs, ceiling(seq_along(specs) / CHUNK)); tag <- sub("\\.rds$", "", basename(pf))
