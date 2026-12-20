@@ -67,6 +67,8 @@ for (f in FILES) {
   r <- as.data.table(do.call(rbind, rows)); r[, `:=`(spec_id = ids, file = basename(f))]
   res[[f]] <- r
   tk <- if (length(want_top)) intersect(want_top, ids) else ids[1]
+  if (length(want_top) && !length(tk) && f == FILES[1]) {
+    logf("note: --top measure(s) %s not in %s; top-10 table also covers %s", paste(want_top, collapse = ", "), basename(f), ids[1]); tk <- ids[1] }
   for (s in tk) tops[[paste(f, s)]] <- top10(P$R[, s], key, s)
   logf("%s: %d measures in %.1f min", basename(f), length(ids), as.numeric(difftime(Sys.time(), t0, units = "mins")))
 }
@@ -74,6 +76,7 @@ A <- rbindlist(res)
 A[, plausible := USA_cw >= 0.5 & USSR_cw >= 0.5 & CHN_rise > 0 & WEU >= 0.5 & PRK_post < 0.9]; A[, rule := RULE]
 stopifnot(!anyDuplicated(A$spec_id), !anyNA(A$plausible))
 cc <- countrycode::countrycode
+stopifnot(length(tops) > 0)   # the top-10 table must have at least one measure
 TP <- rbindlist(tops)[, state := cc(ccode, "cown", "country.name", warn = FALSE)]
 fwrite(TP, file.path(OUT, "top10_by_era.csv")); fwrite(A, file.path(OUT, "measure_validation.csv.tmp")); stopifnot(file.rename(file.path(OUT, "measure_validation.csv.tmp"), file.path(OUT, "measure_validation.csv")))   # atomic
 logf("wrote %s: %d measures, %d plausible (%.1f%%)", file.path(OUT, "measure_validation.csv"), nrow(A), sum(A$plausible), 100 * mean(A$plausible))

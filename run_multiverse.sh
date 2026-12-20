@@ -12,7 +12,8 @@
 ##   C_dispwt / C_dropcoal  model C on the same two robustness frames (the A_* variant dump, then --variant=pool)
 ##   B, B_dispwt, B_dropcoal  model B (coalition events split by 1 vs 2+ partners, --variant=count) on the main and the two robustness frames
 ## Scope: A, B, C over every measure (all layer combinations, incl. the 236 grid measures); *_dispwt and *_dropcoal over the named measures only.
-## Run AFTER run_all.sh (TYPES=init), run_stage2.sh steps 1-2 (edges, builds for every window x sample) and run_paper.sh step 1 (grid positions).
+## Order in a fresh output folder: run_paper.sh step 1 (book + grid positions; run_all.sh's main set needs the book file), then run_all.sh (TYPES=init),
+## then run_stage2.sh steps 1-2 (edges, builds for every window x sample), then this script.
 ## Steps (each resumable): 1 variant dumps; 2 sweeps; 3 directional-consistency summary (R/consistency.R)
 ## Mechanics check: OUT=output_test WINDOWS="0 1" MV_MAX_CELLS=2 MV_POS="positions_core_BOOKraw_ptadesta.rds,positions_core_Graw.rds" ./run_multiverse.sh
 ## Usage: OUT=output_v5 ./run_multiverse.sh        (optional: MV_STEPS="1 2 3", MV_MODELS="A B C A_dispwt B_dispwt C_dispwt A_dropcoal B_dropcoal C_dropcoal", MV_WINDOWS="0 1 2 3 4 5 6", MV_MAX_CELLS=0)
