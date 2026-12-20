@@ -108,6 +108,12 @@ MAN=$O/status/manifest_sweeps.tsv
 INC=$O/status/incomplete.txt; : > $INC
 CUR=$O/status/current_tasks.txt; : > $CUR
 
+## ---- 1b. main measure (book file) ----
+## the main set below needs the book positions file, which run_paper.sh step 1 builds; build it here in a fresh folder
+MAINF=$O/positions/positions_core_${MAIN_SPEC%%|*}.rds
+if [ ! -s "$MAINF" ]; then say "building the main (book) measure: run_paper.sh step 1"; S2_FORCE=1 OUT=$O P_STEPS="1" bash run_paper.sh || die "run_paper.sh step 1 failed (see $O/paper log)"; fi
+[ -s "$MAINF" ] || die "missing main-measure positions $MAINF"
+
 ## ---- 2. validation (outcome-blind) ----
 echo "$MAIN_SPEC" > $O/sets/main_id.txt
 VPOS=( "${POS[@]}" ); [ "$TEST" = "1" ] && VPOS=( $O/positions/positions_core_W2contig_ptaall.rds )
