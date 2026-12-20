@@ -14,6 +14,7 @@
 ## Scope: A, B, C over every measure (all layer combinations, incl. the 236 grid measures); *_dispwt and *_dropcoal over the named measures only.
 ## Run AFTER run_all.sh (TYPES=init), run_stage2.sh steps 1-2 (edges, builds for every window x sample) and run_paper.sh step 1 (grid positions).
 ## Steps (each resumable): 1 variant dumps; 2 sweeps; 3 directional-consistency summary (R/consistency.R)
+## Mechanics check: OUT=output_test WINDOWS="0 1" MV_MAX_CELLS=2 MV_POS="positions_core_BOOKraw_ptadesta.rds,positions_core_Graw.rds" ./run_multiverse.sh
 ## Usage: OUT=output_v5 ./run_multiverse.sh        (optional: MV_STEPS="1 2 3", MV_MODELS="A B C A_dispwt B_dispwt C_dispwt A_dropcoal B_dropcoal C_dropcoal", MV_WINDOWS="0 1 2 3 4 5 6", MV_MAX_CELLS=0)
 set -euo pipefail
 cd "$(dirname "$0")"; source config.sh
@@ -35,6 +36,8 @@ wtag() { [ "$1" -gt 0 ] && echo "_w${1}d" || echo ""; }
 for M in $MODELS; do case $M in A|B|C|A_dispwt|B_dispwt|C_dispwt|A_dropcoal|B_dropcoal|C_dropcoal) ;; *) die "unknown model $M";; esac; done
 POSD=$O/positions
 ALLPOS=$(ls "$POSD"/positions_*.rds 2>/dev/null | grep -v positions_cmp | paste -sd, - || true)
+## MV_POS (mechanics checks only): restrict to the listed positions files, e.g. MV_POS="positions_core_BOOKraw_ptadesta.rds,positions_core_Graw.rds"
+if [ -n "${MV_POS:-}" ]; then ALLPOS=$(echo "$MV_POS" | tr "," "\n" | sed "s|^|$POSD/|" | paste -sd, -); for f in $(echo $ALLPOS | tr "," " "); do [ -s $f ] || die "MV_POS file missing: $f"; done; fi
 [ -n "$ALLPOS" ] || die "no positions files in $POSD"
 ls "$POSD"/positions_core_G*.rds > /dev/null 2>&1 || die "grid positions missing in $POSD (run run_paper.sh step 1 first)"
 [ -s $POSD/positions_core_BOOKraw_ptadesta.rds ] || die "main book measure missing (run_stage2.sh step 1)"

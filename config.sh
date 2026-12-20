@@ -20,7 +20,7 @@ CORES="${CORES:-$(sysctl -n hw.ncpu 2>/dev/null || nproc)}"
 ## ---- main specification (PI 2026-11-19) ----
 TYPES="${TYPES:-bcd}"                 # three types: bilateral / initiating-side coalition (originators within the window + attack-side joiners) / target-side joiners
 WINDOW_MAIN=1             # originator window in months (definite bound); windows 0-6 run for the appendix
-WINDOWS="0 1 2 3 4 5 6"
+WINDOWS="${WINDOWS:-0 1 2 3 4 5 6}"   # overridable for mechanics checks (e.g. WINDOWS="0 1" with OUT=output_test)
 SAMPLE_MAIN=fmid          # fatal MIDs; "mid" = all MID onsets (failed-bargain step A)
 INTENSITY="jf fd2 fd3 fd4 fd5 fd6"   # intensity samples run through the full multiverse (jointly fatal; dispute fatality level >= 2..6)
 MAIN_SPEC='BOOKraw_ptadesta|igo+def+off+pta+dca|pr'   # PI 2026-11-24: main = the book's UNWEIGHTED measure (R/book_measure_raw.R; book tag c9_igo.def.off.dca.pta_raw,
