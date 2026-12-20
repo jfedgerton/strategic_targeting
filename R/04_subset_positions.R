@@ -37,7 +37,9 @@ for (f in files) {
   P <- readRDS(f); hit <- intersect(want, colnames(P$R)); if (!length(hit)) next
   k <- as.data.table(P$key)[, .(ccode, year)]
   if (is.null(key)) key <- k else stopifnot(identical(key, k))          # all positions files share one key (same country-year panel)
-  for (s in hit) { if (!is.null(cols[[s]])) next; cols[[s]] <- P$R[, s]; specs[[s]] <- P$specs[P$specs$spec_id == s, , drop = FALSE] }
+  for (s in hit) { if (!is.null(cols[[s]])) next; cols[[s]] <- P$R[, s]; sr <- if (!is.null(P$specs) && "spec_id" %in% names(P$specs)) as.data.table(P$specs)[spec_id == s] else data.table()
+    if (nrow(sr) != 1L) { logf("note: %s has no spec row for %s; set records spec_id and file only", basename(f), s); sr <- data.table(spec_id = s) }   # book/grid files carry no specs table
+    specs[[s]] <- sr[, file := basename(f)] }
 }
 miss <- setdiff(want, names(cols)); if (length(miss)) stop(sprintf("measures not found in %s: %s", PDIR, paste(miss, collapse = ", ")))
 R <- do.call(cbind, cols[want]); colnames(R) <- want
