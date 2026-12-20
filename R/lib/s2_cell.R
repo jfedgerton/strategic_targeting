@@ -99,16 +99,26 @@ s1_vc3w <- function(m, dd) { cl <- function(g) { Dd <- rowsum(residuals(m, type 
 s1_vc2w <- function(m, dd) { cl <- function(g) { Dd <- rowsum(residuals(m, type = "dfbeta", weighted = TRUE), g, reorder = FALSE); crossprod(Dd) }
   V <- cl(dd$init) + cl(dd$disp) - cl(dd$init_disp); e <- eigen(V, symmetric = TRUE)
   if (any(e$values < 0)) V <- e$vectors %*% diag(pmax(e$values, 0)) %*% t(e$vectors); dimnames(V) <- list(names(coef(m)), names(coef(m))); V }
+## diagonal contrast (PI 2026-12-19, H3d/H3e): utility of a target that is stronger (dM = -1) AND less central (dR = +1) vs a peer (gap 0);
+## the only contrast that carries the dM x dR interaction: -b_dM + b_dM2 + b_dR + b_dR2 - b_dMR. Axis label "MR", gap 1.
+S1_DIAG <- c(dM = -1, dM2 = 1, dR = 1, dR2 = 1, dMR = -1)
 ## role differences (PI 2026-12-19, H3c / H2 differences): each non-bilateral role minus "bil", same contrasts as s1_contrasts; alt = "<role>-bil"
 s1_diff_contrasts <- function(b, V, roles) { out <- list(); if (!("bil" %in% roles)) return(NULL)
   for (r in setdiff(roles, "bil")) for (ax in c("M", "R")) for (sg in c(1, -1)) { a <- setNames(numeric(length(b)), names(b))
     for (rr in c(r, "bil")) { w <- if (rr == "bil") -1 else 1; a[paste0("d", ax, "_", rr)] <- w * sg; if (paste0("d", ax, "2_", rr) %in% names(b)) a[paste0("d", ax, "2_", rr)] <- w }
     out[[length(out) + 1L]] <- data.table(stage = "S1", alt = paste0(r, "-bil"), axis = ax, gap = sg, est = sum(a * b), se = if (is.null(V)) NA_real_ else sqrt(max(drop(t(a) %*% V %*% a), 0))) }
+  for (r in setdiff(roles, "bil")) { a <- setNames(numeric(length(b)), names(b)); dw <- S1_DIAG   # diagonal (axis "MR", gap 1): role minus bil
+    if (!all(paste0(names(dw), "_", r) %in% names(b))) next
+    for (rr in c(r, "bil")) a[paste0(names(dw), "_", rr)] <- dw * (if (rr == "bil") -1 else 1)
+    out[[length(out) + 1L]] <- data.table(stage = "S1", alt = paste0(r, "-bil"), axis = "MR", gap = 1, est = sum(a * b), se = if (is.null(V)) NA_real_ else sqrt(max(drop(t(a) %*% V %*% a), 0))) }
   rbindlist(out) }
 s1_contrasts <- function(b, V, roles) { out <- list()
   for (r in roles) for (ax in c("M", "R")) for (sg in c(1, -1)) { a <- setNames(numeric(length(b)), names(b)); stopifnot(paste0("d", ax, "_", r) %in% names(b))
     a[paste0("d", ax, "_", r)] <- sg; if (paste0("d", ax, "2_", r) %in% names(b)) a[paste0("d", ax, "2_", r)] <- 1   # linear-gap model (ladder L1): no squared term, contrast = +/- the slope
     out[[length(out) + 1L]] <- data.table(stage = "S1", alt = r, axis = ax, gap = sg, est = sum(a * b), se = if (is.null(V)) NA_real_ else sqrt(max(drop(t(a) %*% V %*% a), 0))) }
+  for (r in roles) { dw <- S1_DIAG; if (!all(paste0(names(dw), "_", r) %in% names(b))) next   # linear-gap models (no dMR) have no diagonal row
+    a <- setNames(numeric(length(b)), names(b)); a[paste0(names(dw), "_", r)] <- dw
+    out[[length(out) + 1L]] <- data.table(stage = "S1", alt = r, axis = "MR", gap = 1, est = sum(a * b), se = if (is.null(V)) NA_real_ else sqrt(max(drop(t(a) %*% V %*% a), 0))) }
   rbindlist(out) }
 
 ## ---- stage 2 inputs for a measure: gaps from its positions, ties from its edges (one-shot, month-0 rosters, onset year - 1) ----------
@@ -194,7 +204,10 @@ joint_fe_cell <- function(D, dump, X, TS, design = S2_REF_DESIGN, fill_b = FALSE
   if ("cO_dM" %in% design$O) { cc <- rbindlist(lapply(c("M", "R"), function(ax) rbindlist(lapply(c(1, -1), function(sg) {
       tt <- paste0("O:cO_d", ax, c("", "2")); if (!all(tt %in% names(F_t$b))) return(data.table(stage = "S2C", alt = "O", axis = ax, gap = sg, est = NA_real_, se = NA_real_))
       a <- setNames(numeric(length(F_t$b)), names(F_t$b)); a[tt[1]] <- sg; a[tt[2]] <- 1
-      data.table(stage = "S2C", alt = "O", axis = ax, gap = sg, est = sum(a * F_t$b), se = sqrt(max(drop(t(a) %*% F_t$V %*% a), 0))) })))) }
+      data.table(stage = "S2C", alt = "O", axis = ax, gap = sg, est = sum(a * F_t$b), se = sqrt(max(drop(t(a) %*% F_t$V %*% a), 0))) }))))
+    td <- paste0("O:cO_", names(S1_DIAG)); cd <- if (all(td %in% names(F_t$b))) { a <- setNames(numeric(length(F_t$b)), names(F_t$b)); a[td] <- S1_DIAG
+      data.table(stage = "S2C", alt = "O", axis = "MR", gap = 1, est = sum(a * F_t$b), se = sqrt(max(drop(t(a) %*% F_t$V %*% a), 0))) } else data.table(stage = "S2C", alt = "O", axis = "MR", gap = 1, est = NA_real_, se = NA_real_)
+    cc <- rbind(cc, cd) }
   s2a <- if (!lean && s2alone) data.table(stage = "S2ALONE", alt = NA_character_, axis = "failed", gap = NA_real_, est = NA_real_, se = NA_real_) else NULL   # replaced below when the fit succeeds
   F_a <- if (!lean && s2alone) tryCatch(fit_mnl(X1, design, "cell_s2alone"), error = function(e) { message("stage-2 alone failed: ", conditionMessage(e)); NULL }) else NULL   # GPT G-029: keep the joint rows
   if (!is.null(F_a)) { sea <- sqrt(diag(F_a$V))
@@ -203,7 +216,9 @@ joint_fe_cell <- function(D, dump, X, TS, design = S2_REF_DESIGN, fill_b = FALSE
                  data.table(stage = "S2ALONE", alt = c("A", "B", "O"), axis = "tie_opp", gap = NA_real_, est = unname(ifelse(is.na(to), NA_real_, F_a$b[to])), se = unname(ifelse(is.na(to), NA_real_, sea[to]))))
     if ("cO_dM" %in% design$O) for (ax in c("M", "R")) for (sg in c(1, -1)) { tt <- paste0("O:cO_d", ax, c("", "2"))
       a <- setNames(numeric(length(F_a$b)), names(F_a$b)); if (!all(tt %in% names(a))) next; a[tt[1]] <- sg; a[tt[2]] <- 1
-      s2a <- rbind(s2a, data.table(stage = "S2ALONEC", alt = "O", axis = ax, gap = sg, est = sum(a * F_a$b), se = sqrt(max(drop(t(a) %*% F_a$V %*% a), 0)))) } }
+      s2a <- rbind(s2a, data.table(stage = "S2ALONEC", alt = "O", axis = ax, gap = sg, est = sum(a * F_a$b), se = sqrt(max(drop(t(a) %*% F_a$V %*% a), 0)))) }
+    td <- paste0("O:cO_", names(S1_DIAG)); if ("cO_dM" %in% design$O && all(td %in% names(F_a$b))) { a <- setNames(numeric(length(F_a$b)), names(F_a$b)); a[td] <- S1_DIAG
+      s2a <- rbind(s2a, data.table(stage = "S2ALONEC", alt = "O", axis = "MR", gap = 1, est = sum(a * F_a$b), se = sqrt(max(drop(t(a) %*% F_a$V %*% a), 0)))) } }
   out <- rbind(s1_contrasts(b1[keep], V1[keep, keep], dump$roles), s1_diff_contrasts(b1[keep], V1[keep, keep], dump$roles), nf, nft, sc, th, tie, cc, s2a)
   out[, `:=`(n_s1_events = nrow(ch), n_s2_rows = F_t$n, n_s2_A = sum(X1$y == "A"), n_s2_B = sum(X1$y == "B"), n_s2_O = sum(X1$y == "orig"))]
   setattr(out, "disp_joint", sort(unique(X1$dispnum)))   # the joint model's disputes (finite bbar); main_table fits stage 2 alone on these

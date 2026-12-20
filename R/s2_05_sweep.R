@@ -12,7 +12,7 @@ for (f in c("s2.R", "s2_fit.R", "sry.R", "s2_cell.R", "grid.R")) source(file.pat
 args <- commandArgs(trailingOnly = TRUE)
 opt <- function(name, default = NULL) { a <- grep(paste0("^--", name, "="), args, value = TRUE); if (length(a)) sub(paste0("^--", name, "="), "", a) else default }
 known <- c("build", "dump", "edges_dir", "out", "positions", "validation", "set", "chunk", "cores", "max_cells", "design", "s2alone", "specs")
-fl <- sub("^--([a-z_]+)=.*$", "\\1", args); if (any(!fl %in% known) || anyDuplicated(fl)) stop("unknown or duplicated option: ", paste(fl, collapse = " "))
+fl <- sub("^--([a-z0-9_]+)=.*$", "\\1", args); if (any(!fl %in% known) || anyDuplicated(fl)) stop("unknown or duplicated option: ", paste(fl, collapse = " "))
 BUILD <- opt("build"); DUMPF <- opt("dump"); EDIR <- opt("edges_dir"); OUT <- opt("out"); POSF <- strsplit(opt("positions", ""), ",")[[1]]
 DESIGN <- opt("design", "ref"); stopifnot(DESIGN %in% c("ref", "C")); S2ALONE <- opt("s2alone", "0") == "1"; ONLYSPECS <- if (is.null(opt("specs"))) NULL else strsplit(opt("specs"), ";", fixed = TRUE)[[1]]   # named measures only (robustness frames)   # PI 2026-12-19: "C" = model C (pooled stage-1 dump + S2_DESIGN_C)
 VAL <- opt("validation"); SET <- opt("set", "all"); CHUNK <- as.integer(opt("chunk", "50")); CORES <- as.integer(opt("cores", "4")); MAXC <- as.integer(opt("max_cells", "0"))

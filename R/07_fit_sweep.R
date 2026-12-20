@@ -214,6 +214,9 @@ axis_rows <- function(spec, model, b, V, sfx, lab, minus_sfx = NULL) {
     if (!is.null(minus_sfx)) { a[m_(q[2])] <- -r; a[m_(paste0(q[2], "2"))] <- -r^2 }
     l <- lin(b, V, a); out[[length(out) + 1]] <- row_out(spec, model, paste0(lab, q[4]), l[["est"]], l[["se"]])
   }
+  dw <- c(dM = -1, dM2 = 1, dR = 1, dR2 = 1, dMR = -1)   # diagonal (PI 2026-12-19, H3d/H3e): stronger AND less central target vs a peer
+  if (all(t_(names(dw)) %in% nm)) { a <- setNames(rep(0, length(nm)), nm); a[t_(names(dw))] <- dw; if (!is.null(minus_sfx)) a[m_(names(dw))] <- -dw
+    l <- lin(b, V, a); out[[length(out) + 1]] <- row_out(spec, model, paste0(lab, "u_diag_stronger_less"), l[["est"]], l[["se"]]) }
   for (ax in list(c("axis_R", "dR", "dR2", "dMR"), c("axis_M", "dM", "dM2", "dMR"))) {
     w <- wald(b, V, Rsel(nm, t_(ax[2:4]), m_(ax[2:4]))); out[[length(out) + 1]] <- row_out(spec, model, paste0(lab, ax[1]), w[["chi2"]], NA, w[["p"]], 3L)
   }

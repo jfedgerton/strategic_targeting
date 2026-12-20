@@ -27,6 +27,8 @@ HYP <- rbindlist(list(
   data.table(hyp = "H3a", label = "Coalitions avoid more central targets",                alt = "coal", axis = "R", gap = -1, sign = -1, stage1 = TRUE),
   data.table(hyp = "H3b", label = "Coalitions favour less central targets",               alt = "coal", axis = "R", gap =  1, sign =  1, stage1 = TRUE),
   data.table(hyp = "H3c", label = "Centrality penalises coalitions more than bilateral initiators", alt = "coal-bil", axis = "R", gap = -1, sign = -1, stage1 = TRUE),
+  data.table(hyp = "H3d", label = "Coalitions favour targets that are stronger and less central at once", alt = "coal", axis = "MR", gap = 1, sign = 1, stage1 = TRUE),
+  data.table(hyp = "H3e", label = "The stronger-and-less-central diagonal is more attractive to coalitions than to bilateral initiators", alt = "coal-bil", axis = "MR", gap = 1, sign = 1, stage1 = TRUE),
   data.table(hyp = "H4",  label = "Ties to the attacker deter defence",                   alt = "B",    axis = "tie_opp", gap = NA, sign = -1, stage1 = FALSE),
   data.table(hyp = "H5",  label = "Ties to the attacker recruit originators",             alt = "O",    axis = "tie_sum", gap = NA, sign =  1, stage1 = FALSE),
   data.table(hyp = "H6a", label = "Attacker-side joiners avoid the side facing a stronger target", alt = "A", axis = "M", gap = -1, sign = -1, stage1 = FALSE),
@@ -61,7 +63,8 @@ score <- function(h) {
       if (nrow(xb)) { xb[, model := paste0(model, ":", alt)]; x <- rbind(x, xb) } }
     if (nrow(x)) out[[length(out) + 1L]] <- x[, .(model, window, sample, positions_file, spec_id, est, se, estimation = en)] }
   ## model C: H2 / H3 on originator entry against the primary initiator - target gap (H1 not scored)
-  if (h$stage1 && h$alt == "coal" && h$gap == -1) for (en in c("joint", "stage2_alone")) {   # review F4: C scores H2a / H3a only (docs) stg <- if (en == "joint") "S2C" else "S2ALONEC"
+  if (h$stage1 && h$alt == "coal" && (h$gap == -1 || h$axis == "MR")) for (en in c("joint", "stage2_alone")) {   # review F4: C scores H2a / H3a / H3d only (docs)
+    stg <- if (en == "joint") "S2C" else "S2ALONEC"   # was swallowed by the comment above (C recruitment rows were never scored)
     x <- C[grepl("^C", model) & stage == stg & alt == "O" & axis == h$axis & gap == h$gap]
     if (nrow(x)) out[[length(out) + 1L]] <- x[, .(model, window, sample, positions_file, spec_id, est, se, estimation = paste0(en, "_recruitment"))] }
   r <- rbindlist(out); if (!nrow(r)) return(NULL)
