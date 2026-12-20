@@ -11,9 +11,10 @@ this_file <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TR
 for (f in c("s2.R", "s2_fit.R", "sry.R", "s2_cell.R", "grid.R")) source(file.path(RD, "lib", f))
 args <- commandArgs(trailingOnly = TRUE)
 opt <- function(name, default = NULL) { a <- grep(paste0("^--", name, "="), args, value = TRUE); if (length(a)) sub(paste0("^--", name, "="), "", a) else default }
-known <- c("build", "dump", "edges_dir", "out", "positions", "validation", "set", "chunk", "cores", "max_cells")
+known <- c("build", "dump", "edges_dir", "out", "positions", "validation", "set", "chunk", "cores", "max_cells", "design", "s2alone", "specs")
 fl <- sub("^--([a-z_]+)=.*$", "\\1", args); if (any(!fl %in% known) || anyDuplicated(fl)) stop("unknown or duplicated option: ", paste(fl, collapse = " "))
 BUILD <- opt("build"); DUMPF <- opt("dump"); EDIR <- opt("edges_dir"); OUT <- opt("out"); POSF <- strsplit(opt("positions", ""), ",")[[1]]
+DESIGN <- opt("design", "ref"); stopifnot(DESIGN %in% c("ref", "C")); S2ALONE <- opt("s2alone", "1") == "1"; ONLYSPECS <- if (is.null(opt("specs"))) NULL else strsplit(opt("specs"), ";", fixed = TRUE)[[1]]   # named measures only (robustness frames)   # PI 2026-12-19: "C" = model C (pooled stage-1 dump + S2_DESIGN_C)
 VAL <- opt("validation"); SET <- opt("set", "all"); CHUNK <- as.integer(opt("chunk", "50")); CORES <- as.integer(opt("cores", "4")); MAXC <- as.integer(opt("max_cells", "0"))
 stopifnot(!is.null(BUILD), !is.null(DUMPF), !is.null(EDIR), !is.null(OUT), length(POSF) > 0, all(file.exists(POSF)), SET %in% c("all", "plausible"), SET == "all" || !is.null(VAL))
 dir.create(OUT, showWarnings = FALSE, recursive = TRUE)
@@ -24,8 +25,11 @@ B <- s2_base(BUILD); W_REF <- B$window; dump <- readRDS(DUMPF)
 ## the stage-1 dump must be the init frame of the same window and sample as the stage-2 build
 cm <- if (is.null(dump$coorig_months)) 0L else as.integer(dump$coorig_months)
 smp <- c(stage1 = "fmid", gml = "fmid", mid = "mid")[[B$meta$fatal_def]]
-if (dump$types != "init" || cm != W_REF || dump$sample != smp) stop(sprintf("dump (%s, window %d, %s) does not match the build (init, window %d, %s)", dump$types, cm, dump$sample, W_REF, smp))
-logf("stage-2 sweep %s | build %s (window %d, fatal_def %s) | dump %s | set %s | cores %d", format(Sys.time()), BUILD, W_REF, B$meta$fatal_def, basename(DUMPF), SET, CORES)
+## PI 2026-12-19: model variants of the init frame (06_make_variants.R: _count, _dispwt, _dropcoalN, _pool) are allowed; model C needs the pooled frame
+if (!grepl("^init(_dispwt|_dropcoal[0-9]+)?(_count|_pool)?$", dump$types) || cm != W_REF || dump$sample != smp) stop(sprintf("dump (%s, window %d, %s) does not match the build (init[variant], window %d, %s)", dump$types, cm, dump$sample, W_REF, smp))
+if ((DESIGN == "C") != grepl("_pool$", dump$types)) stop("--design=C requires the pooled (_pool) dump and the pooled dump requires --design=C")
+DROPD <- if (is.null(dump$dropped_disputes)) character(0) else as.character(dump$dropped_disputes)   # dropcoal: the same disputes leave stage 2
+logf("stage-2 sweep %s | build %s (window %d, fatal_def %s) | dump %s (%s) | design %s | stage-2 alone %s | set %s | cores %d", format(Sys.time()), BUILD, W_REF, B$meta$fatal_def, basename(DUMPF), dump$types, DESIGN, S2ALONE, SET, CORES)
 arm_of <- function(f) { b <- basename(f); if (grepl("^positions_igo_arm", b)) "igo" else if (grepl("^positions_core_", b)) "core" else if (grepl("^positions_dipl_", b)) "dipl" else stop("cannot tell arm of ", b) }
 edge_file_of <- function(f) { b <- sub("\\.rds$", "", basename(f)); if (startsWith(b, "positions_core_G")) file.path(EDIR, "grid_layers.rds") else if (startsWith(b, "positions_core_BOOKc12_")) file.path(EDIR, "edges_book_c12.rds") else if (startsWith(b, "positions_core_BOOKraw_")) file.path(EDIR, "edges_book_raw.rds") else if (arm_of(f) == "igo") file.path(EDIR, "edges_igo_arm.rds") else file.path(EDIR, paste0(sub("^positions_", "edges_", b), ".rds")) }
 FPF <- c(s2_code_files(RD), script = normalizePath(this_file), s2_build_files(BUILD, "build"), dump = DUMPF, setNames(POSF, paste0("pos:", basename(POSF))),
@@ -36,8 +40,11 @@ PLAUS <- if (SET == "plausible") { v <- fread(VAL); v[plausible == TRUE, paste(b
 one_cell <- function(spec, R, key, arm) {
   t0 <- proc.time()[[3]]
   r <- tryCatch({
-    E <- s2_spec_edges(arm, spec, EDIR); D <- s1_add_tie(s1_prepare(dump, key, R), E, dump$roles); X <- s2_prepare(B, key, R, E)
-    o <- joint_fe_cell(D, dump, X, B$TS); o[, `:=`(status = "OK", s2_rows_dropped = attr(X, "dropped"), msg = "")]; o
+    E <- s2_spec_edges(arm, spec, EDIR); D <- s1_add_tie(s1_prepare(dump, key, R), E, dump$roles); X <- s2_prepare(B, key, R, E, with_c = DESIGN == "C")
+    nd <- 0L; if (length(DROPD)) { nd <- X[as.character(dispnum) %in% DROPD, uniqueN(dispnum)]; X <- X[!as.character(dispnum) %in% DROPD] }
+    nc <- 0L; if (DESIGN == "C") { nc <- X[!(is.finite(cO_dM) & is.finite(cO_dR)), uniqueN(dispnum)]; X <- X[is.finite(cO_dM) & is.finite(cO_dR)] }
+    o <- joint_fe_cell(D, dump, X, B$TS, design = if (DESIGN == "C") S2_DESIGN_C else S2_REF_DESIGN, s2alone = S2ALONE)
+    o[, `:=`(status = "OK", s2_rows_dropped = attr(X, "dropped"), s2_disp_dropped_variant = nd, s2_disp_no_primary_gap = nc, msg = "")]; o
   }, error = function(e) data.table(stage = NA_character_, alt = NA_character_, axis = NA_character_, gap = NA_real_, est = NA_real_, se = NA_real_,
                                     status = if (grepl("^position constant", conditionMessage(e))) "SKIPPED" else if (grepl("fit invalid|no convergence", conditionMessage(e))) "INVALID" else "ERROR",
                                     msg = conditionMessage(e)))   # SKIPPED and INVALID are final results (as in R/07); ERROR is retried once
@@ -49,6 +56,7 @@ for (pf in POSF) {
   arm <- arm_of(pf); pz <- readRDS(pf); key <- as.data.table(pz$key); specs <- colnames(pz$R)
   if (startsWith(basename(pf), "positions_core_G")) grid_check_provenance(pz, file.path(EDIR, "grid_layers.rds"))   # GPT P2-5
   if (!is.null(PLAUS)) specs <- specs[paste(basename(pf), specs) %in% PLAUS]
+  if (!is.null(ONLYSPECS)) specs <- intersect(specs, ONLYSPECS)
   if (MAXC > 0) specs <- head(specs, MAXC)
   if (!length(specs)) { logf("%s: no measures selected", basename(pf)); next }
   ch <- split(specs, ceiling(seq_along(specs) / CHUNK)); tag <- sub("\\.rds$", "", basename(pf))

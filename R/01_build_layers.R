@@ -46,6 +46,25 @@ logf("IGO: years with any data %d of %d; all-missing years: %s", sum(igo_years$o
      paste(igo_years$year[!igo_years$ok], collapse = " "))
 ## within an IGO-data year, a missing dyad has no recorded shared membership -> 0 (matches 01_build_data.R)
 dy <- dy |> left_join(igo_years, by = "year") |> mutate(igo = ifelse(ok & is.na(igo), 0, igo)) |> select(-ok)
+## Book IGO rule (revised book edges, PI 2026-12-19; book 05b_igo_mia_fixed.R (3)): COW IGO codes only the unified states (255, 679) in 1990,
+## so the predecessors that are still system members in 1990 would have no IGO tie that year. West Germany 260 takes unified Germany 255's
+## 1990 ties; East Germany 265, North Yemen 678 and South Yemen 680 keep their own 1989 ties. Applied only to a state whose 1990 IGO ties are
+## all 0, and only to partners present in the frame in 1990.
+local({
+  d <- data.table::as.data.table(dy); n_fix <- 0L
+  tot90 <- function(s) d[year == 1990L & (ccode1 == s | ccode2 == s), sum(igo, na.rm = TRUE)]
+  src_of <- list(`260` = list(s = 255L, y = 1990L), `265` = list(s = 265L, y = 1989L), `678` = list(s = 678L, y = 1989L), `680` = list(s = 680L, y = 1989L))
+  zero90 <- vapply(names(src_of), function(st) { s <- as.integer(st); d[year == 1990L & (ccode1 == s | ccode2 == s), .N] > 0 && tot90(s) == 0 }, TRUE)   # decided BEFORE any fix (a fix adds ties to the others)
+  for (st in names(src_of)) { s <- as.integer(st); if (!zero90[[st]]) next
+    sr <- src_of[[st]]; S <- d[year == sr$y & (ccode1 == sr$s | ccode2 == sr$s), .(j = ifelse(ccode1 == sr$s, ccode2, ccode1), v = igo)]
+    S <- S[j != s & is.finite(v)]
+    ix <- d[, which(year == 1990L & (ccode1 == s | ccode2 == s))]
+    T <- data.table::data.table(ix = ix, j = ifelse(d$ccode1[ix] == s, d$ccode2[ix], d$ccode1[ix]))
+    T <- merge(T, S, by = "j"); if (!nrow(T)) next
+    data.table::set(d, T$ix, "igo", T$v); n_fix <- n_fix + nrow(T)
+    logf("IGO 1990 fix: state %d takes %d ties from state %d in %d (total %.0f)", s, nrow(T), sr$s, sr$y, sum(T$v)) }
+  stopifnot(all(d[year == 1990L & (ccode1 %in% c(260L, 265L, 678L, 680L) | ccode2 %in% c(260L, 265L, 678L, 680L)), igo >= 0], na.rm = TRUE))
+  logf("IGO 1990 fix: %d dyad-years set", n_fix); dy <<- tibble::as_tibble(d) })
 
 ## ---- 2. ATOP ------------------------------------------------------------------
 atop <- peacesciencer::atop_alliance |>

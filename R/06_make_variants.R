@@ -19,7 +19,7 @@ args <- commandArgs(trailingOnly = TRUE)
 stopifnot(length(args) >= 3)
 IN <- args[1]; OUT <- args[2]
 opt <- function(name, default) { a <- grep(paste0("^--", name, "="), args, value = TRUE); if (length(a)) sub(paste0("^--", name, "="), "", a) else default }
-VAR <- opt("variant", ""); stopifnot(VAR %in% c("aggr", "expdef", "drop", "dropside", "sample", "initiators"))
+VAR <- opt("variant", ""); stopifnot(VAR %in% c("aggr", "expdef", "drop", "dropside", "sample", "initiators", "count", "dispwt", "dropcoal", "pool"))
 logf <- function(...) cat(sprintf("[%s] ", format(Sys.time(), "%H:%M:%S")), sprintf(...), "\n", sep = "")
 d <- readRDS(IN); D <- as.data.table(d$D)
 stopifnot(all(c("ev_id", "chosen", "type", "c1", "c2", "yr", "disp") %in% names(D)))
@@ -163,6 +163,64 @@ if (VAR == "dropside") {
   D <- D[!(ev_id %in% drop_ev)]
   logf(paste0("dropside (%s): removed %d strata", if (LEV %in% c("hard", "reviewed")) " (joiner strata incl. window-promoted joiners; under init, promoted coalition originators)" else " (every event of the listed disputes)", "; types left %s"), LEV, length(drop_ev), paste(tabulate(D[chosen == 1L, type] + 1L, length(d$roles)), collapse = "/"))
   d$types <- paste0(d$types, "_dropside", LEV)
+}
+
+## ---- PI 2026-12-19: model B, dispute weighting, coalition-concentration drop (docs/consistency_directions.md) ----------------------------
+if (VAR == "count") {
+  ## Model B: coalition events split by coalition size. Partners of a coalition event = the OTHER distinct coalition initiators of the same
+  ## primary dispute in this frame (originators within the window, incl. window-promoted initiating-side joiners). A coalition event whose
+  ## partners have no stage-1 event of their own (dropped earlier for missing positions) still has >= 1 partner by definition: floored at 1, counted.
+  stopifnot(identical(d$roles, c("bil", "coal")), all(D$type %in% 0:1))
+  ch0 <- D[chosen == 1L]; n_type0 <- tabulate(ch0$type + 1L, 2L)
+  pc <- ch0[type == 1L, .(n_partner_raw = uniqueN(init) - 1L), by = disp]
+  ev <- unique(ch0[, .(ev_id, type, disp)]); ev <- merge(ev, pc, by = "disp", all.x = TRUE, sort = FALSE)
+  ev[type == 1L, n_partner := pmax(n_partner_raw, 1L)]
+  n_floor <- ev[type == 1L & n_partner_raw < 1L, .N]
+  ev[, type_new := ifelse(type == 0L, 0L, ifelse(n_partner == 1L, 1L, 2L))]
+  D <- merge(D, ev[, .(ev_id, type_new)], by = "ev_id", all.x = TRUE, sort = FALSE); stopifnot(!anyNA(D$type_new))
+  D[, type := type_new][, type_new := NULL]
+  n_type1 <- tabulate(D[chosen == 1L, type] + 1L, 3L)
+  stopifnot(n_type1[1] == n_type0[1], n_type1[2] + n_type1[3] == n_type0[2], sum(n_type1) == sum(n_type0))   # counts preserved
+  d$roles <- c("bil", "coal1", "coal2p"); d$types <- paste0(d$types, "_count")
+  logf("count: bilateral %d; coalition with 1 partner %d, with 2+ partners %d (of %d coalition events; %d floored to 1 partner: partner has no stage-1 event)",
+       n_type1[1], n_type1[2], n_type1[3], n_type0[2], n_floor)
+}
+
+if (VAR == "pool") {
+  ## Model C stage 1: one pooled target choice for every initiator (no bilateral / coalition split); roles become "all".
+  stopifnot(all(D$type %in% (seq_along(d$roles) - 1L))); n_ev <- uniqueN(D$ev_id)
+  D[, type := 0L]; d$roles <- "all"; d$types <- paste0(d$types, "_pool")
+  stopifnot(uniqueN(D$ev_id) == n_ev, !any(grepl("_(bil|coal)$", d$Z_cols)))
+  logf("pool: %d events in one pooled stage-1 role", n_ev)
+}
+
+if (VAR == "dispwt") {
+  ## Dispute as the unit: every event's weight is divided by the number of events of its primary dispute, so each dispute's chosen weights sum
+  ## to its original per-event weight (1 when unit weights). Only w changes; strata, alternatives and gaps are untouched.
+  ch0 <- D[chosen == 1L, .(ev_id, disp, w, type)]; stopifnot(!anyDuplicated(ch0$ev_id))
+  ne <- ch0[, .(n_ev = .N, w_mean = mean(w)), by = disp]
+  D <- merge(D, ne[, .(disp, n_ev)], by = "disp", all.x = TRUE, sort = FALSE); stopifnot(!anyNA(D$n_ev))
+  w0 <- ch0[, sum(w)]; coal0 <- ch0[, sum(w * (type >= 1L)) / sum(w)]
+  D[, w := w / n_ev]
+  chk <- merge(D[chosen == 1L, .(s = sum(w)), by = disp], ne, by = "disp")
+  stopifnot(nrow(chk) == nrow(ne), all(abs(chk$s - chk$w_mean) < 1e-10), all(D$w > 0))   # each dispute's chosen weight = its mean original event weight
+  logf("dispwt: %d disputes; events per dispute max %d; chosen weight sum %.1f -> %.1f; coalition share of weight %.3f (was %.3f)",
+       nrow(ne), max(ne$n_ev), w0, D[chosen == 1L, sum(w)], D[chosen == 1L, sum(w * (type >= 1L)) / sum(w)], coal0)
+  D[, n_ev := NULL]; d$types <- paste0(d$types, "_dispwt")
+}
+
+if (VAR == "dropcoal") {
+  ## Drop the N disputes contributing the most coalition events (ties broken by dispute number), computed from this frame and logged.
+  NDROP <- as.integer(opt("n", "6")); stopifnot(NDROP >= 1L)
+  cc <- D[chosen == 1L & type >= 1L, .(coal_ev = uniqueN(ev_id)), by = disp][order(-coal_ev, disp)]
+  dd <- as.character(head(cc$disp, NDROP)); n_coal <- sum(cc$coal_ev)
+  hit_ev <- unique(D[chosen == 1L & vapply(strsplit(dispnums, ";"), function(x) any(x %in% dd), TRUE), ev_id])
+  D <- D[!(ev_id %in% hit_ev)]
+  logf("dropcoal: removed the %d disputes with the most coalition events (%s; %d of %d coalition events, %.3f); %d strata removed",
+       NDROP, paste(sprintf("%s:%d", head(cc$disp, NDROP), head(cc$coal_ev, NDROP)), collapse = ","), sum(head(cc$coal_ev, NDROP)), n_coal,
+       sum(head(cc$coal_ev, NDROP)) / n_coal, length(hit_ev))
+  d$types <- paste0(d$types, "_dropcoal", NDROP)
+  d$dropped_disputes <- dd   # stage 2 (s2_05_sweep.R) drops the same disputes
 }
 
 stopifnot(all(D[, sum(chosen), by = ev_id]$V1 == 1L))

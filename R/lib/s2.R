@@ -414,6 +414,10 @@ S2_REF_DESIGN <- list(A = c(S2_REF_DESIGN_OWN$A, "tie_sum_B"), B = c(S2_REF_DESI
 ## Each step adds one block: L1 linear gaps to the opposing side; L2 the full gap surface; L3 + ties to both sides; L4 + the directed (dyadic)
 ## controls toward the opposing side (S2_Z_TOWARD); L5 = S2_REF_DESIGN, + the side-composition terms (ATOP pact with the joined side, capability
 ## share of the joined side, sizes of both sides). theta is interpreted only in L5. Stage-1 term sets: s1_ladder_terms() in R/lib/s2_cell.R.
+## model C (PI 2026-12-19, docs/consistency_directions.md): the main design plus, in the originator equation only, the dispute-level gap surface
+## between the primary initiator and the primary target (initiator minus target, stage-1 sign convention), built by s2_prepare(with_c = TRUE)
+S2_SURF_C <- c("cO_dM", "cO_dM2", "cO_dR", "cO_dR2", "cO_dMR")
+S2_DESIGN_C <- list(A = S2_REF_DESIGN$A, B = S2_REF_DESIGN$B, O = c(S2_REF_DESIGN$O, S2_SURF_C))
 S2_SIDECOMP <- list(A = c("ally_side_A", "share_A", "n_side_A", "n_side_B"), B = c("ally_side_B", "share_B", "n_side_A", "n_side_B"), O = c("ally_side_A", "share_A", "n_side_A", "n_side_B"))
 S2_LADDER <- list(
   L1 = list(A = c("likely", "sA_dM", "sA_dR"), B = c("likely", "sB_dM", "sB_dR"), O = c("sA_dM", "sA_dR")),

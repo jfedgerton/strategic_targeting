@@ -48,7 +48,8 @@ s1_prepare <- function(dump, key, R) {
   if (any(!(sds >= 1e-8))) stop(sprintf("position constant in stage-1 year(s) %s", paste(uy[!(sds >= 1e-8)], collapse = " ")))
   if (any(!is.finite(D$dR))) stop("stage 1: non-finite dR")
   D[, `:=`(dM2 = dM^2, dR2 = dR^2, dMR = dM * dR)]
-  for (g in 0:1) for (v in c("dM", "dM2", "dR", "dR2", "dMR")) D[, paste0(v, "_", ROLES[g + 1]) := get(v) * (type == g)]
+  stopifnot(all(D$type %in% (seq_along(ROLES) - 1L)))   # PI 2026-12-19: any number of roles (model B: 3; pooled model C: 1)
+  for (g in seq_along(ROLES) - 1L) for (v in c("dM", "dM2", "dR", "dR2", "dMR")) D[, paste0(v, "_", ROLES[g + 1]) := get(v) * (type == g)]
   D[]
 }
 ## robustness term (PI 2026-11-23): the initiator-target composite tie from the measure's OWN edges at t-1 (the year of the positions),
@@ -56,7 +57,7 @@ s1_prepare <- function(dump, key, R) {
 s1_add_tie <- function(D, EDGE, roles) {
   D <- copy(D); E <- EDGE[, .(k = paste(pmin(a, b), pmax(a, b), year), w)]; stopifnot(!anyDuplicated(E$k))
   D[, tie_it := E$w[match(paste(pmin(c1, c2), pmax(c1, c2), yr - 1L), E$k)]][is.na(tie_it), tie_it := 0]
-  for (g in 0:1) D[, paste0("tie_", roles[g + 1]) := tie_it * (type == g)]
+  for (g in seq_along(roles) - 1L) D[, paste0("tie_", roles[g + 1]) := tie_it * (type == g)]
   D[]
 }
 s1_terms <- function(dump) as.vector(outer(c("dM", "dM2", "dR", "dR2", "dMR"), dump$roles, paste, sep = "_"))
@@ -105,7 +106,7 @@ s1_contrasts <- function(b, V, roles) { out <- list()
   rbindlist(out) }
 
 ## ---- stage 2 inputs for a measure: gaps from its positions, ties from its edges (one-shot, month-0 rosters, onset year - 1) ----------
-s2_prepare <- function(B, key, R, EDGE) {
+s2_prepare <- function(B, key, R, EDGE, with_c = FALSE) {   # with_c (model C, PI 2026-12-19): add the dispute-level primary initiator - primary target gap surface cO_*
   ## new-state robustness build (meta newstate_t): the measure's t - 1 lookups (positions, ties) fall back to year t exactly as in the build
   NS <- isTRUE(B$meta$newstate_t); NEWY <- if (NS) as.data.table(B$meta$newstate_years) else NULL
   KL <- data.table(ccode = key$ccode, year = key$year, R = R); if (NS) { KL <- s2_backfill_sy(KL, NEWY); EDGE <- s2_backfill_dy(EDGE, NEWY, "a", "b") }
@@ -132,7 +133,15 @@ s2_prepare <- function(B, key, R, EDGE) {
   T1 <- s2_ties(B$row0[, .(dispnum, ccode, m = 0L, year_tie = onset_year - 1L)], B$R0, EDGE, B$cover)
   X <- merge(X, T1[, .(dispnum, ccode, tie_sum_A, tie_sum_B, tie_max_A, tie_max_B)], by = c("dispnum", "ccode"))
   n0 <- nrow(X); X <- X[is.finite(dM_kA) & is.finite(dR_kA) & is.finite(dM_kB) & is.finite(dR_kB) & is.finite(tie_sum_A) & is.finite(tie_sum_B) & is.finite(own_cent) & is.finite(tgt_cent_mean)]
-  add_surface(X); attr(X, "dropped") <- n0 - nrow(X); X
+  add_surface(X)
+  if (with_c) {   # primary pair (s2_primary_pair, A2 members "primary"): dM_kB - dM_kA = M(primary initiator) - M(primary target), same scales as the surface
+    svp <- s2_surface(ER, B$SI$mem_primary, PV, B$SI$sM, sR, "mean")[, .(dispnum, ccode, cO_dM = dM_kB - dM_kA, cO_dR = dR_kB - dR_kA)]
+    X <- merge(X, svp, by = c("dispnum", "ccode"), all.x = TRUE)
+    cd <- X[, .(sdM = sd(cO_dM), sdR = sd(cO_dR)), by = dispnum]
+    stopifnot(all(is.na(cd$sdM) | cd$sdM < 1e-10), all(is.na(cd$sdR) | cd$sdR < 1e-10))   # dispute-constant by construction
+    X[, `:=`(cO_dM2 = cO_dM^2, cO_dR2 = cO_dR^2, cO_dMR = cO_dM * cO_dR)]
+    attr(X, "c_missing_disputes") <- X[!is.finite(cO_dM) | !is.finite(cO_dR), uniqueN(dispnum)] }
+  attr(X, "dropped") <- n0 - nrow(X); X
 }
 
 ## edge file behind a measure's ties (for content fingerprints): grid measures read grid_layers.rds; the book measures their own edge files
@@ -152,7 +161,7 @@ tie_opp_terms <- function(design) vapply(c("A", "B", "O"), function(al) { t <- g
 ## ---- the joint two-stage FE model on one cell ------------------------------------------------------------------------------------------
 ## returns a long table: stage-1 FE contrasts (two-way SE), stage-2 surface contrasts and theta (two-way SE conditional on bbar), counts
 ## s1t: stage-1 term set (ladder models; NULL = full model). lean = TRUE skips the between-target fits (S1NF, S1NFT), which do not depend on the ladder model
-joint_fe_cell <- function(D, dump, X, TS, design = S2_REF_DESIGN, fill_b = FALSE, s1t = NULL, lean = FALSE) {   # fill_b: robustness, targets without a repeat-target FE get b = 0 (the mean)
+joint_fe_cell <- function(D, dump, X, TS, design = S2_REF_DESIGN, fill_b = FALSE, s1t = NULL, lean = FALSE, s2alone = TRUE) {   # s2alone (PI 2026-12-19): skip the stage-2-alone fit where it would repeat another model's (same stage-2 rows and design)   # fill_b: robustness, targets without a repeat-target FE get b = 0 (the mean)
   ch <- D[chosen == 1L]; NCH0 <- sort(table(ch$c2), decreasing = TRUE); REP <- names(NCH0)[NCH0 >= 2]
   s1 <- if (is.null(s1t)) s1_fit_fe(D, dump, names(NCH0)) else s1_fit_fe(D, dump, names(NCH0), terms = s1t); b1 <- coef(s1$m); keep <- !grepl("^tfe", names(b1)); V1 <- s1_vc2w(s1$m, s1$dd)
   bfe <- b1[!keep]; names(bfe) <- sub("^tfe", "", names(bfe)); bfe <- c(setNames(0, levels(s1$dd$tfe)[1]), bfe)   # the reference level actually used by the fit
@@ -174,7 +183,20 @@ joint_fe_cell <- function(D, dump, X, TS, design = S2_REF_DESIGN, fill_b = FALSE
     mT <- s1_fit_nofe(D, dump, TT); VT <- s1_vc3w(mT, D); kT <- names(coef(mT)) %in% s1_terms(dump)
     nft <- rbind(s1_contrasts(coef(mT)[kT], VT[kT, kT], dump$roles)[, stage := "S1NFT"],
                  data.table(stage = "S1NFT", alt = dump$roles, axis = "tie", gap = NA_real_, est = coef(mT)[TT], se = sqrt(diag(VT))[TT])) }
-  out <- rbind(s1_contrasts(b1[keep], V1[keep, keep], dump$roles), nf, nft, sc, th, tie)
+  cc <- NULL   # model C (PI 2026-12-19): originator entry against the primary initiator - target gap, contrasts at +/- 1 (same rule as stage 1)
+  if ("cO_dM" %in% design$O) { cc <- rbindlist(lapply(c("M", "R"), function(ax) rbindlist(lapply(c(1, -1), function(sg) {
+      tt <- paste0("O:cO_d", ax, c("", "2")); if (!all(tt %in% names(F_t$b))) return(data.table(stage = "S2C", alt = "O", axis = ax, gap = sg, est = NA_real_, se = NA_real_))
+      a <- setNames(numeric(length(F_t$b)), names(F_t$b)); a[tt[1]] <- sg; a[tt[2]] <- 1
+      data.table(stage = "S2C", alt = "O", axis = ax, gap = sg, est = sum(a * F_t$b), se = sqrt(max(drop(t(a) %*% F_t$V %*% a), 0))) })))) }
+  s2a <- NULL   # stage 2 alone (PI 2026-12-19): the same design without bbar, on the joint model's rows
+  if (!lean && s2alone) { F_a <- fit_mnl(X1, design, "cell_s2alone"); sea <- sqrt(diag(F_a$V))
+    s2a <- rbind(surf_contrasts(F_a)[, .(stage = "S2ALONE", alt, axis, gap, est, se)],
+                 data.table(stage = "S2ALONE", alt = c("A", "B", "O"), axis = "tie_sum", gap = NA_real_, est = unname(F_a$b[tq]), se = unname(sea[tq])),
+                 data.table(stage = "S2ALONE", alt = c("A", "B", "O"), axis = "tie_opp", gap = NA_real_, est = unname(ifelse(is.na(to), NA_real_, F_a$b[to])), se = unname(ifelse(is.na(to), NA_real_, sea[to]))))
+    if ("cO_dM" %in% design$O) for (ax in c("M", "R")) for (sg in c(1, -1)) { tt <- paste0("O:cO_d", ax, c("", "2"))
+      a <- setNames(numeric(length(F_a$b)), names(F_a$b)); if (!all(tt %in% names(a))) next; a[tt[1]] <- sg; a[tt[2]] <- 1
+      s2a <- rbind(s2a, data.table(stage = "S2ALONEC", alt = "O", axis = ax, gap = sg, est = sum(a * F_a$b), se = sqrt(max(drop(t(a) %*% F_a$V %*% a), 0)))) } }
+  out <- rbind(s1_contrasts(b1[keep], V1[keep, keep], dump$roles), nf, nft, sc, th, tie, cc, s2a)
   out[, `:=`(n_s1_events = nrow(ch), n_s2_rows = F_t$n, n_s2_A = sum(X1$y == "A"), n_s2_B = sum(X1$y == "B"), n_s2_O = sum(X1$y == "orig"))]
   setattr(out, "disp_joint", sort(unique(X1$dispnum)))   # the joint model's disputes (finite bbar); main_table fits stage 2 alone on these
   out
