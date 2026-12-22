@@ -1,0 +1,113 @@
+## R/s2_monthly_main.R -- MAIN two-stage model of the paper (PI 2026-12-21), point fit and dispute Bayesian bootstrap.
+##   Stage 1: between-target conditional logit (S1NF) on the main frame (--dump = the lead1 frame: one decision per dispute, the dispute's
+##            earliest COW originator; coalition flag = partner within the build's window of onset). Reported: coalition / bilateral attack-surface
+##            contrasts and the coalition - bilateral differences (M at dM = -1, R at dR = -1, diagonal S1_DIAG), three-way clustered SEs.
+##   theta:   stage-1 target FE (s1_fit_fe), repeat targets, centred, clipped at +-5; bbar = mean over the target side at onset (as joint_fe_cell).
+##   Stage 2: MONTHLY multinomial logit (stay out / join attacker A / join target B / co-originate O) on the build's monthly rows, sides updated
+##            every month from the carried rosters: mean tie to each side (main edges of the build), log side sizes, combined capability share of
+##            the side joined, duration pieces, the onset dyadic design (S2_REF_DESIGN without the frozen one-shot tie / share / size terms),
+##            plus bbar. Availability from the build's monthly masks; originator entry only for likely-tier candidates (as mnl_avail).
+##   Inference: two-way (candidate x dispute) SEs for the point fit; dispute Bayesian bootstrap (boot_weights, Exp(1) dispute weights, seed 123)
+##            that refits stage 1 (S1NF and the target FE), rebuilds bbar and refits stage 2 in every draw. Percentile 95% intervals and
+##            bootstrap two-sided p (2 x min share on either side of 0); marks *** .001, ** .01, * .05, dagger .1.
+## The monthly ties come from the build's main edges, so --spec must be the build's main measure (checked against the build meta).
+## Usage: Rscript R/s2_monthly_main.R --build=DIR --dump=FILE --positions=FILE --spec=ID --edges_dir=DIR --out=DIR [--B=2000] [--cores=8] [--block=50]
+suppressPackageStartupMessages({ library(data.table); library(parallel); library(survival) })
+this_file <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[1]); RD <- dirname(normalizePath(this_file))
+for (f in c("s2.R", "s2_fit.R", "sry.R", "s2_cell.R")) source(file.path(RD, "lib", f))
+args <- commandArgs(trailingOnly = TRUE)
+opt <- function(name, default = NULL) { a <- grep(paste0("^--", name, "="), args, value = TRUE); if (length(a)) sub(paste0("^--", name, "="), "", a) else default }
+BUILD <- opt("build"); DUMPF <- opt("dump"); POSF <- opt("positions"); SPEC <- opt("spec"); EDIR <- opt("edges_dir"); OUT <- opt("out")
+NB <- as.integer(opt("B", "2000")); CORES <- as.integer(opt("cores", "8")); BLOCK <- as.integer(opt("block", "50"))
+stopifnot(!is.null(BUILD), !is.null(DUMPF), !is.null(POSF), !is.null(SPEC), !is.null(EDIR), !is.null(OUT), NB >= 1L, BLOCK >= 1L)
+dir.create(OUT, showWarnings = FALSE, recursive = TRUE); t0 <- Sys.time()
+say <- function(...) { s <- sprintf("[%s] %s", format(Sys.time(), "%H:%M:%S"), sprintf(...)); cat(s, "\n"); cat(s, "\n", file = file.path(OUT, "monthly_main.log"), append = TRUE) }
+
+## ---- 1. inputs -------------------------------------------------------------------------------------------------------------------------
+B <- s2_base(BUILD); W_REF <- B$window; dump <- readRDS(DUMPF); ROLES <- dump$roles
+stopifnot(identical(ROLES, c("bil", "coal")), identical(dump$variant, "lead1"))   # the main frame (06_make_variants.R --variant=lead1)
+pz <- readRDS(POSF); key <- as.data.table(pz$key); stopifnot(SPEC %in% colnames(pz$R)); R <- pz$R[, SPEC]
+mp <- B$meta; if (!is.null(mp$positions) && !is.null(mp$poscol)) stopifnot(basename(mp$positions) == basename(POSF), identical(mp$poscol, SPEC))   # monthly ties = this measure's edges
+X <- s2_prepare(B, key, R, s2_spec_edges("core", SPEC, EDIR)); D <- s1_prepare(dump, key, R)
+ref_order <- names(sort(table(D[chosen == 1L, c2]), decreasing = TRUE))
+say("build %s (W %d) | main frame %s: %d decisions, %d coalition | spec %s", BUILD, W_REF, basename(DUMPF), D[chosen == 1L, .N], D[chosen == 1L & type == 1L, .N], SPEC)
+
+## ---- 2. monthly stage-2 rows with live sides (as scripts/rebuild_main.R Part B, checked against it on output_test5) ----------------------
+ROS <- as.data.table(readRDS(file.path(BUILD, "s2_rosters_carry.rds"))); DT <- as.data.table(readRDS(file.path(BUILD, "s2_disputes.rds")))
+MON <- as.data.table(readRDS(file.path(BUILD, sprintf("s2_monthly_w%d.rds", W_REF)))); PV <- as.data.table(B$SI$PV)[, .(ccode, year, cs = exp(M))]
+RM <- merge(ROS[, .(dispnum, m, ccode, side_rel)], DT[, .(dispnum, onset_lo)], by = "dispnum"); RM[, year := s2_mk_year(onset_lo + m) - 1L]
+RM <- merge(RM, PV, by = c("ccode", "year"), all.x = TRUE)
+SA <- dcast(RM[, .(n = .N, S = sum(cs, na.rm = TRUE)), by = .(dispnum, m, side_rel)], dispnum + m ~ side_rel, value.var = c("n", "S"), fill = 0)
+drop_v <- c("tie_sum_A", "tie_sum_B", "share_A", "share_B", "n_side_A", "n_side_B")
+onset_vars <- setdiff(unique(unlist(S2_REF_DESIGN)), drop_v)
+M <- merge(MON[tie_nocov == 0, .(dispnum, ccode, m, y = y_m, avail_A, avail_B, avail_orig, tie_sum_A, tie_sum_B)],
+           X[, c("dispnum", "ccode", onset_vars), with = FALSE], by = c("dispnum", "ccode"))
+M <- merge(M, SA, by = c("dispnum", "m"))
+chk <- merge(M[, .(dispnum, m, ccode)], ROS[, .(dispnum, m, ccode, on = 1L)], by = c("dispnum", "m", "ccode"), all.x = TRUE); stopifnot(all(is.na(chk$on)))   # no participant in its own risk set
+n_zero <- M[!(S_A > 0 & S_B > 0), .N]; M <- M[S_A > 0 & S_B > 0]
+M[, `:=`(share_A_m = S_A / (S_A + S_B), share_B_m = S_B / (S_A + S_B), mean_tie_A = tie_sum_A / n_A, mean_tie_B = tie_sum_B / n_B, log_n_A = log(n_A), log_n_B = log(n_B),
+         dur0 = as.numeric(m == 0), dur1_3 = as.numeric(m >= 1 & m <= 3), dur4_12 = as.numeric(m >= 4 & m <= 12))]
+base <- function(o) setdiff(S2_REF_DESIGN[[o]], drop_v)
+DSN <- list(A = c(base("A"), "mean_tie_A", "mean_tie_B", "share_A_m", "log_n_A", "log_n_B", "dur1_3", "dur4_12"),
+            B = c(base("B"), "mean_tie_B", "mean_tie_A", "share_B_m", "log_n_A", "log_n_B", "dur0", "dur1_3", "dur4_12"),
+            O = c(base("O"), "mean_tie_A", "mean_tie_B", "share_A_m", "log_n_A", "log_n_B", "dur0"))
+## monthly availability (the build's masks); originator entry only for likely-tier candidates (audit J-07, as mnl_avail)
+mnl_avail <- function(X, alts) cbind(A = X$avail_A == 1, B = X$avail_B == 1, O = X$avail_orig == 1 & X$likely == 1)[, alts, drop = FALSE]
+stopifnot(!anyNA(M[, unique(unlist(DSN)), with = FALSE]), M[y == "orig" & likely != 1, .N] == 0L)
+say("monthly rows %d (dropped %d with an empty side capability sum); outcomes %s; disputes %d", nrow(M), n_zero, paste(names(table(M$y)), table(M$y), collapse = " "), uniqueN(M$dispnum))
+
+## ---- 3. one fit (point or a bootstrap draw): stage 1 between targets, theta, monthly stage 2 ------------------------------------------
+REP <- { n <- table(D[chosen == 1L, c2]); names(n)[n >= 2] }
+DJ <- lapply(DSN, c, "bbar")
+fit_all <- function(m = NULL, vc = FALSE, start_b = NULL) {
+  Db <- copy(D); if (!is.null(m)) { Db[, w := w * m[as.character(disp)]]; Db <- Db[w > 0] }
+  m1 <- s1_fit_nofe(Db, dump); b1 <- coef(m1); k1 <- names(b1) %in% s1_terms(dump)
+  V1 <- if (vc) s1_vc3w(m1, Db)[k1, k1] else NULL
+  c1 <- rbind(s1_contrasts(b1[k1], V1, ROLES), s1_diff_contrasts(b1[k1], V1, ROLES))
+  c1 <- c1[(axis == "M" & gap == -1) | (axis == "R" & gap == -1) | (axis == "MR" & gap == 1)]
+  s1 <- s1_fit_fe(Db, dump, ref_order); bb <- coef(s1$m); be <- bb[grepl("^tfe", names(bb))]; names(be) <- sub("^tfe", "", names(be))
+  refb <- setdiff(intersect(ref_order, as.character(unique(Db[chosen == 1L, c2]))), names(be))[1]; be <- c(setNames(0, refb), be)
+  b <- be[names(be) %in% REP & is.finite(be)]; b <- pmin(pmax(b - mean(b), -5), 5)
+  bbt <- B$TS[, .(dispnum, b = b[as.character(ccode)])][, .(bbar = mean(b, na.rm = TRUE)), by = dispnum][is.finite(bbar)]
+  Mb <- merge(M, bbt, by = "dispnum"); wt <- if (is.null(m)) rep(1, nrow(Mb)) else unname(m[as.character(Mb$dispnum)])
+  f2 <- fit_mnl(Mb, DJ, if (is.null(m)) "monthly_point" else "monthly_boot", vc = vc, w = wt, start_b = start_b)
+  q1 <- setNames(c1$est, paste("S1NF", c1$alt, c1$axis, c1$gap, sep = "."))
+  list(q = c(q1, f2$b[grepl(":", names(f2$b)) & !grepl("int@mean", names(f2$b))]), c1 = c1, f2 = f2, n_disp2 = uniqueN(Mb$dispnum), n_rows2 = nrow(Mb)) }
+
+## ---- 4. point fit ------------------------------------------------------------------------------------------------------------------------
+P0 <- fit_all(vc = TRUE)
+se2 <- sqrt(diag(P0$f2$V)); nm2 <- names(P0$f2$b)
+PT <- rbind(P0$c1[, .(quantity = paste("S1NF", alt, axis, gap, sep = "."), est, se)],
+            data.table(quantity = nm2, est = unname(P0$f2$b), se = unname(se2[nm2])))
+PT[, z := est / se]
+fwrite(PT, file.path(OUT, "monthly_main_point.csv"))
+say("point: stage 1 coal-bil M %.2f R %.2f diagonal %.2f | stage 2 on %d disputes, %d rows | join target: tie to target %.2f, tie to attacker %.2f, bbar %.2f",
+    PT[quantity == "S1NF.coal-bil.M.-1", est], PT[quantity == "S1NF.coal-bil.R.-1", est], PT[quantity == "S1NF.coal-bil.MR.1", est], P0$n_disp2, P0$n_rows2,
+    PT[quantity == "B:mean_tie_B", est], PT[quantity == "B:mean_tie_A", est], PT[quantity == "B:bbar", est])
+
+## ---- 5. dispute Bayesian bootstrap (resumable in blocks; draws identical across reruns: boot_weights seed 123) ------------------------
+disp_all <- sort(unique(c(as.integer(D$disp), M$dispnum))); WTS <- boot_weights(disp_all, NB)
+SIG <- paste(c(SPEC, NB, tools::md5sum(c(DUMPF, POSF, file.path(BUILD, "s2_meta.rds"), file.path(BUILD, sprintf("s2_monthly_w%d.rds", W_REF)), normalizePath(this_file),
+                                           file.path(RD, "lib", c("s2.R", "s2_fit.R", "s2_cell.R", "sry.R"))))), collapse = ",")
+DRF <- file.path(OUT, "monthly_main_draws.rds"); QN <- names(P0$q)
+DR <- if (file.exists(DRF)) { z <- readRDS(DRF); if (identical(z$sig, SIG)) z$M else { say("inputs changed: draws restarted"); NULL } } else NULL
+if (is.null(DR)) DR <- matrix(NA_real_, NB, length(QN), dimnames = list(NULL, QN))
+todo <- which(rowSums(!is.na(DR)) == 0)   # draws not yet run (a failed draw stays all-NA and is retried on a rerun)
+for (st in seq(1, length(todo), by = BLOCK)) { if (!length(todo)) break
+  ii <- todo[st:min(st + BLOCK - 1L, length(todo))]
+  L <- mclapply(ii, function(i) tryCatch({ q <- fit_all(WTS[[i]], start_b = P0$f2$b)$q; q[QN] }, error = function(e) rep(NA_real_, length(QN))), mc.cores = CORES, mc.preschedule = FALSE)
+  for (j in seq_along(ii)) DR[ii[j], ] <- L[[j]]
+  saveRDS(list(M = DR, sig = SIG), paste0(DRF, ".tmp")); stopifnot(file.rename(paste0(DRF, ".tmp"), DRF))
+  say("bootstrap: %d of %d draws done (%d failed so far)", sum(rowSums(!is.na(DR)) > 0), NB, sum(rowSums(!is.na(DR)) == 0 & seq_len(NB) %in% todo[seq_len(st + length(ii) - 1L)])) }
+ok <- rowSums(is.na(DR[, !grepl("^O:", QN), drop = FALSE])) == 0
+say("bootstrap: %d of %d draws usable", sum(ok), NB); if (sum(ok) < 0.9 * NB) stop(sprintf("only %d of %d bootstrap draws usable", sum(ok), NB))
+
+## ---- 6. summary table ------------------------------------------------------------------------------------------------------------------
+mark <- function(p) ifelse(p < .001, "***", ifelse(p < .01, "**", ifelse(p < .05, "*", ifelse(p < .1, "\u2020", ""))))
+SM <- rbindlist(lapply(QN, function(q) { x <- DR[ok, q]; x <- x[is.finite(x)]
+  p <- if (length(x)) min(1, 2 * min(mean(x <= 0), mean(x >= 0))) else NA_real_
+  data.table(quantity = q, point = PT[quantity == q, est], analytic_se = PT[quantity == q, se], boot_median = median(x),
+             lo95 = unname(quantile(x, .025)), hi95 = unname(quantile(x, .975)), p_boot = p, sig = mark(p), n_draws = length(x)) }))
+fwrite(SM, file.path(OUT, "monthly_main_table.csv"))
+print(SM[, .(quantity, point = round(point, 2), lo95 = round(lo95, 2), hi95 = round(hi95, 2), sig)], nrows = 200)
+say("MONTHLY_MAIN_DONE %s (%.1f min)", OUT, as.numeric(difftime(Sys.time(), t0, units = "mins")))

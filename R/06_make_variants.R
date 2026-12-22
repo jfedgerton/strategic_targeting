@@ -19,7 +19,7 @@ args <- commandArgs(trailingOnly = TRUE)
 stopifnot(length(args) >= 3)
 IN <- args[1]; OUT <- args[2]
 opt <- function(name, default) { a <- grep(paste0("^--", name, "="), args, value = TRUE); if (length(a)) sub(paste0("^--", name, "="), "", a) else default }
-VAR <- opt("variant", ""); stopifnot(VAR %in% c("aggr", "expdef", "drop", "dropside", "sample", "initiators", "count", "dispwt", "dropcoal", "pool"))
+VAR <- opt("variant", ""); stopifnot(VAR %in% c("aggr", "expdef", "drop", "dropside", "sample", "initiators", "count", "dispwt", "dropcoal", "pool", "leadonly", "leadentry", "lead1"))
 logf <- function(...) cat(sprintf("[%s] ", format(Sys.time(), "%H:%M:%S")), sprintf(...), "\n", sep = "")
 d <- readRDS(IN); D <- as.data.table(d$D)
 stopifnot(all(c("ev_id", "chosen", "type", "c1", "c2", "yr", "disp") %in% names(D)))
@@ -221,6 +221,40 @@ if (VAR == "dropcoal") {
        sum(head(cc$coal_ev, NDROP)) / n_coal, length(hit_ev))
   d$types <- paste0(d$types, "_dropcoal", NDROP)
   d$dropped_disputes <- dd   # stage 2 (s2_05_sweep.R) drops the same disputes
+}
+
+## ---- PI 2026-12-21: stage-1 counting frames (F3 lead only, F4 lead only + entry weights, F6 one decision per dispute = MAIN) -------------
+## A "lead" event is a COW originator's targeting event (orig_joiner == FALSE); window-promoted co-originators (orig_joiner == TRUE) are stage-2
+## originator entries and are dropped from stage 1 here (double counting, audit P1/P2). The coalition flag (type) is the dump's own: a partner on
+## the initiating side within the dump's window of onset (the onset-window sweep is the windows dimension).
+if (VAR %in% c("leadonly", "leadentry", "lead1")) {
+  stopifnot("orig_joiner" %in% names(D), identical(d$roles, c("bil", "coal")), all(D$type %in% 0:1))
+  ch0 <- unique(D[chosen == 1L, .(ev_id, disp, c1, type, w, orig_joiner)]); stopifnot(!anyDuplicated(ch0$ev_id), !anyNA(ch0$orig_joiner))
+  lead <- ch0[orig_joiner == FALSE]
+  if (VAR == "lead1") {
+    ## one decision per dispute: the dispute's earliest COW originator event (smallest ev_id among its lead events); pipeline unit weight kept
+    lead <- lead[order(ev_id)][, .SD[1], by = disp]; stopifnot(!anyDuplicated(lead$disp))
+  }
+  D <- D[ev_id %in% lead$ev_id]
+  if (VAR == "leadentry") {
+    ## entry weight = 1 / (number of distinct initiating-side states that had entered by this lead's entry month), from the stage-2
+    ## classification at the dump's window (--classification=<build>/s2_classification_w0_6.rds --window=W)
+    CLF <- opt("classification", ""); WIN <- as.integer(opt("window", NA)); stopifnot(nzchar(CLF), file.exists(CLF), is.finite(WIN))
+    CL <- as.data.table(readRDS(CLF))[W == WIN & side_rel == "A", .(disp = as.integer(dispnum), ccode = as.integer(ccode), m_entry)]
+    stopifnot(nrow(CL) > 0, !anyNA(CL$m_entry))
+    me <- merge(lead[, .(ev_id, disp = as.integer(disp), c1 = as.integer(c1))], CL, by.x = c("disp", "c1"), by.y = c("disp", "ccode"), all.x = TRUE)
+    stopifnot(!anyNA(me$m_entry))   # every lead must be on its dispute's initiating side
+    me[, n_seq := mapply(function(dd, mm) CL[disp == dd & m_entry <= mm, uniqueN(ccode)], disp, m_entry)]; stopifnot(all(me$n_seq >= 1L))
+    D <- merge(D, me[, .(ev_id, n_seq)], by = "ev_id", all.x = TRUE, sort = FALSE); stopifnot(!anyNA(D$n_seq))
+    D[, w := w / n_seq][, n_seq := NULL]
+    logf("leadentry: window %d; side size at entry 1 / 2 / 3+ for %d / %d / %d leads", WIN, me[n_seq == 1L, .N], me[n_seq == 2L, .N], me[n_seq >= 3L, .N])
+  }
+  logf("%s: kept %d of %d strata (dropped %d window-promoted co-originator events%s); coalition decisions %d in %d disputes; chosen weight %.1f",
+       VAR, uniqueN(D$ev_id), s0, ch0[orig_joiner == TRUE, .N], if (VAR == "lead1") sprintf(" and %d further lead events of multi-lead disputes", nrow(ch0[orig_joiner == FALSE]) - nrow(lead)) else "",
+       D[chosen == 1L & type == 1L, .N], D[chosen == 1L & type == 1L, uniqueN(disp)], D[chosen == 1L, sum(w)])
+  stopifnot(uniqueN(D$ev_id) == nrow(lead), all(D$w > 0))
+  if (VAR == "lead1") stopifnot(!anyDuplicated(D[chosen == 1L, disp]))
+  d$types <- paste0(d$types, "_", VAR)
 }
 
 stopifnot(all(D[, sum(chosen), by = ev_id]$V1 == 1L))

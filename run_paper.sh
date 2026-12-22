@@ -20,7 +20,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"; source config.sh
 O="${OUT:-output_init}"; [[ "$O" != *" "* ]] || { echo "STOP: OUT must not contain spaces (paths are unquoted in this runner)"; exit 1; }; S2=$O/stage2; PP=$O/paper; mkdir -p $S2/{edges,logs} $PP/{builds,main_table,marginal_effects,table1,sweep,boot,summary,ame}
-STEPS="${P_STEPS:-1 2 3 4 5 6 7 8 9}"; B_MAIN="${B_MAIN:-2000}"; B_CELL="${B_CELL:-500}"; N_PERM="${N_PERM:-1000}"   # step 8 = permutation tests (AME dropped 2026-11-24)
+STEPS="${P_STEPS:-1 2 3 4 5 6 7 8 9 10}"; B_MAIN="${B_MAIN:-2000}"; B_CELL="${B_CELL:-500}"; N_PERM="${N_PERM:-1000}"   # step 8 = permutation tests (AME dropped 2026-11-24)
 LOG=$PP/run_$(date +%Y%m%d_%H%M%S).log
 say() { echo "[$(date +%H:%M:%S)] $*" | tee -a "$LOG"; }
 die() { say "STOP: $*"; exit 1; }
@@ -39,7 +39,20 @@ GAPS=""; gap() { local rc=$1 NM=$2; [ $rc -eq 0 ] && return 0; [ $rc -eq 3 ] && 
 POSD=$O/positions; KEYF=$POSD/positions_core_W2contig_ptaall.rds; [ -s $KEYF ] || die "missing positions key $KEYF (from run_all.sh)"
 MAINF=$POSD/positions_core_${MAIN_SPEC%%|*}.rds
 GMAIN='Graw_count_book|igo+def+off+dca+pta|pr'   # the grid's copy of the main measure (equal to MAIN_SPEC, checked by R/grid_build.R)
-say "paper run | commit $(git rev-parse --short HEAD) | out $PP | main $MAIN_SPEC | cores $CORES | windows $WINDOWS | main window $WINDOW_MAIN | steps $STEPS | B $B_MAIN/$B_CELL"
+## PI 2026-12-21: MAIN stage-1 frame. lead1 = one decision per dispute (the dispute's earliest COW originator; window-promoted co-originators are
+## stage-2 entries only), made from the per-event dumps by R/06_make_variants.R --variant=lead1 into $O/dumps_lead1 under the SAME file names, so
+## every paper step (main table, bootstrap, marginal effects, Table 1, sweep, permutation, figures) reads the main frame unchanged.
+## MAIN_FRAME=event keeps the per-event frame (F1). Stage-2 builds (step 2) always use the per-event dumps (they do not depend on the frame).
+MAIN_FRAME="${MAIN_FRAME:-lead1}"; [[ "$MAIN_FRAME" == lead1 || "$MAIN_FRAME" == event ]] || die "MAIN_FRAME must be lead1 or event"
+if [ "$MAIN_FRAME" = lead1 ]; then
+  DUMPS=$O/dumps_lead1; mkdir -p $DUMPS
+  for W in $WINDOWS; do for SM in fmid mid; do
+    SRC=$O/dumps/long_init_bon$(wtag $W)_relyear_${SM}.rds; F=$DUMPS/long_init_bon$(wtag $W)_relyear_${SM}.rds; [ -s $SRC ] || die "missing stage-1 dump $SRC"
+    S="$(h R/06_make_variants.R) $(h $SRC) lead1"; { [ -s $F ] && fresh $F "$S"; } && continue
+    runR "lead1:|wrote|Error" R/06_make_variants.R $SRC $F --variant=lead1 || die "lead1 frame w$W $SM failed"; stamp $F "$S"
+  done; done
+else DUMPS=$O/dumps; fi
+say "paper run | commit $(git rev-parse --short HEAD) | out $PP | main $MAIN_SPEC | cores $CORES | windows $WINDOWS | main window $WINDOW_MAIN | steps $STEPS | B $B_MAIN/$B_CELL | stage-1 frame $MAIN_FRAME ($DUMPS)"
 
 ## ---- 1. networks ----
 if has 1; then
@@ -79,10 +92,10 @@ fi
 if has 3; then
   MC=$PP/main_table/cells.csv
   printf 'file,spec_id,window,sample,rule,n_boot,cell_id\n%s,%s,%s,fmid,main,%s,m_fmid\n%s,%s,%s,mid,main,%s,m_mid\n' "$(basename $MAINF)" "$MAIN_SPEC" $WINDOW_MAIN $B_MAIN "$(basename $MAINF)" "$MAIN_SPEC" $WINDOW_MAIN $B_MAIN > $MC
-  runR "draws ok|census|INVALID|SKIPPED|S2_BOOT_DONE|S2_BOOT_GAPS|Error" R/s2_07_boot_cells.R --cells=$MC --posdir=$POSD --builds_root=$PP/builds --dumps_dir=$O/dumps \
+  runR "draws ok|census|INVALID|SKIPPED|S2_BOOT_DONE|S2_BOOT_GAPS|Error" R/s2_07_boot_cells.R --cells=$MC --posdir=$POSD --builds_root=$PP/builds --dumps_dir=$DUMPS \
     --edges_dir=$S2/edges --out=$PP/main_table/boot --cores=$CORES && rc=0 || rc=$?; gap $rc main_boot
   for SM in fmid mid; do   # (2026-11-26) skipped when its outputs are stamped with the same code, cell summary, build and inputs
-    DPM=$O/dumps/long_init_bon$(wtag $WINDOW_MAIN)_relyear_${SM}.rds; BDM=$PP/builds/w${WINDOW_MAIN}_${SM}
+    DPM=$DUMPS/long_init_bon$(wtag $WINDOW_MAIN)_relyear_${SM}.rds; BDM=$PP/builds/w${WINDOW_MAIN}_${SM}
     MTS="$(h R/main_table.R) $(h R/lib/s2.R) $(h R/lib/s2_fit.R) $(h R/lib/s2_cell.R) $(h R/lib/sry.R) $(h $PP/main_table/boot/m_$SM/summary.csv) $(h $BDM/s2_meta.rds) $(h $BDM/s2_oneshot_w${WINDOW_MAIN}.rds) $(h $DPM) $(h $MAINF) $(h $S2/edges/edges_book_raw.rds) $B_CELL"
     if [ -s $PP/main_table/$SM/main_table_wide.csv ] && fresh $PP/main_table/$SM/main_table_wide.csv "$MTS"; then say "main table $SM up to date (skipped)"; continue; fi
     runR "MAIN_TABLE_DONE|Error" R/main_table.R --build=$BDM --dump=$DPM --positions=$MAINF \
@@ -91,20 +104,20 @@ if has 3; then
   done
   ## marginal effects: fatal MIDs (main text, $PP/marginal_effects) and all MIDs (appendix, $PP/marginal_effects_mid; PI 2026-12-11)
   for SM in fmid mid; do MEO=$PP/marginal_effects$([ $SM = mid ] && echo _mid || echo "")
-    runR "MARGINAL_EFFECTS_DONE|bootstrap:|Error" R/marginal_effects.R --build=$PP/builds/w${WINDOW_MAIN}_${SM} --dump=$O/dumps/long_init_bon$(wtag $WINDOW_MAIN)_relyear_${SM}.rds \
+    runR "MARGINAL_EFFECTS_DONE|bootstrap:|Error" R/marginal_effects.R --build=$PP/builds/w${WINDOW_MAIN}_${SM} --dump=$DUMPS/long_init_bon$(wtag $WINDOW_MAIN)_relyear_${SM}.rds \
       --positions=$MAINF --spec="$MAIN_SPEC" --edges_dir=$S2/edges --n_boot=$B_CELL --out=$MEO --cores=$CORES || die "marginal effects $SM failed"
   done
   ## missing-data robustness (PI 2026-11-24): year t when t - 1 does not exist (new states), stage 2 only (stage 1 comes from the run_all dumps);
   ## a --newstate_t=1 build at the main window (fmid) and one bootstrapped cell (B_CELL), Bayesian bootstrap with seed 123. Its dispute list adds
   ## the recovered disputes, so its draws are NOT draw-for-draw identical to the main cell's (re-audit P2)
-  NSB=$PP/robust_newstate/builds/w${WINDOW_MAIN}_fmid; DPN=$O/dumps/long_init_bon$(wtag $WINDOW_MAIN)_relyear_fmid.rds
+  NSB=$PP/robust_newstate/builds/w${WINDOW_MAIN}_fmid; DPN=$DUMPS/long_init_bon$(wtag $WINDOW_MAIN)_relyear_fmid.rds
   NST="$(h R/s2_01_build_riskset.R) $(h R/lib/s2.R) $(h R/lib/s2_cell.R) $(h R/lib/sry.R) $(h $S2/edges/edges_book_raw.rds) $(h $DPN) $(h $MAINF) $(h $O/layers_dy.rds) $(h data_entry/manifest.csv) $MAIN_SPEC $WINDOW_MAIN newstate_t"
   if ! { [ -s $NSB/s2_meta.rds ] && fresh $NSB/.build "$NST"; }; then rm -rf $NSB
     runR "acceptance|FAILED|written|newstate_t|Error" R/s2_01_build_riskset.R --data_entry=data_entry --layers=$O/layers_dy.rds --positions=$MAINF --poscol="$MAIN_SPEC" \
       --out=$NSB --window=$WINDOW_MAIN --fatal_def=stage1 --dump_bcjs=$DPN --edges_dir=$S2/edges --newstate_t=1 || die "newstate build failed"; stamp $NSB/.build "$NST"; fi
   NC=$PP/robust_newstate/cells.csv
   printf 'file,spec_id,window,sample,rule,n_boot,cell_id\n%s,%s,%s,fmid,newstate_t,%s,ns_fmid\n' "$(basename $MAINF)" "$MAIN_SPEC" $WINDOW_MAIN $B_CELL > $NC
-  runR "draws ok|census|INVALID|SKIPPED|S2_BOOT_DONE|S2_BOOT_GAPS|Error" R/s2_07_boot_cells.R --cells=$NC --posdir=$POSD --builds_root=$PP/robust_newstate/builds --dumps_dir=$O/dumps \
+  runR "draws ok|census|INVALID|SKIPPED|S2_BOOT_DONE|S2_BOOT_GAPS|Error" R/s2_07_boot_cells.R --cells=$NC --posdir=$POSD --builds_root=$PP/robust_newstate/builds --dumps_dir=$DUMPS \
     --edges_dir=$S2/edges --out=$PP/robust_newstate/boot --cores=$CORES && rc=0 || rc=$?; gap $rc newstate_boot
   say "3 main table, marginal effects and missing-data robustness done"
 fi
@@ -113,15 +126,15 @@ fi
 if has 4; then
   rm -f "$PP"/table1/*.png "$PP"/table1/*.pdf "$PP"/table1/*.csv   # no stale figures from an earlier design (audit 2026-11-24)
   runR "TABLE1_FIGURES_DONE|Error" R/table1_figures.R --positions=$MAINF --spec="$MAIN_SPEC" --edges_dir=$S2/edges \
-    --build_fmid=$PP/builds/w${WINDOW_MAIN}_fmid --dump_fmid=$O/dumps/long_init_bon$(wtag $WINDOW_MAIN)_relyear_fmid.rds \
-    --build_mid=$PP/builds/w${WINDOW_MAIN}_mid --dump_mid=$O/dumps/long_init_bon$(wtag $WINDOW_MAIN)_relyear_mid.rds --out=$PP/table1 || die "Table 1 failed"
+    --build_fmid=$PP/builds/w${WINDOW_MAIN}_fmid --dump_fmid=$DUMPS/long_init_bon$(wtag $WINDOW_MAIN)_relyear_fmid.rds \
+    --build_mid=$PP/builds/w${WINDOW_MAIN}_mid --dump_mid=$DUMPS/long_init_bon$(wtag $WINDOW_MAIN)_relyear_mid.rds --out=$PP/table1 || die "Table 1 failed"
   say "4 Table 1 and figures done"
 fi
 
 ## ---- 5. grid sweep ----
 if has 5; then
   for SM in fmid mid; do
-    runR "chunk|measures|census|S2_SWEEP_DONE|S2_SWEEP_GAPS|Error" R/s2_05_sweep.R --build=$PP/builds/w${WINDOW_MAIN}_${SM} --dump=$O/dumps/long_init_bon$(wtag $WINDOW_MAIN)_relyear_${SM}.rds \
+    runR "chunk|measures|census|S2_SWEEP_DONE|S2_SWEEP_GAPS|Error" R/s2_05_sweep.R --build=$PP/builds/w${WINDOW_MAIN}_${SM} --dump=$DUMPS/long_init_bon$(wtag $WINDOW_MAIN)_relyear_${SM}.rds \
       --edges_dir=$S2/edges --out=$PP/sweep/w${WINDOW_MAIN}_${SM} --positions=$GRIDPOS --cores=$CORES && rc=0 || rc=$?; gap $rc sweep_$SM
   done
   say "5 grid sweep done"
@@ -138,7 +151,7 @@ if has 6; then
   GC=$PP/boot_cells.csv
   { [ -s $GC ] && fresh $GC "$CST"; } || { runR "wrote|Error" R/grid_pick_boot_cells.R --posdir=$POSD --main_spec="$MAIN_SPEC" --main_window=$WINDOW_MAIN --windows="$WINDOWS" \
     --b_main=$B_MAIN --b_cell=$B_CELL --out=$GC || die "cell list failed"; stamp $GC "$CST"; }
-  runR "draws ok|census|INVALID|SKIPPED|S2_BOOT_DONE|S2_BOOT_GAPS|Error" R/s2_07_boot_cells.R --cells=$GC --posdir=$POSD --builds_root=$PP/builds --dumps_dir=$O/dumps \
+  runR "draws ok|census|INVALID|SKIPPED|S2_BOOT_DONE|S2_BOOT_GAPS|Error" R/s2_07_boot_cells.R --cells=$GC --posdir=$POSD --builds_root=$PP/builds --dumps_dir=$DUMPS \
     --edges_dir=$S2/edges --out=$PP/boot --cores=$CORES && rc=0 || rc=$?; gap $rc grid_boot
   say "6 bootstrapped grid cells done"
 fi
@@ -152,10 +165,10 @@ fi
 ## ---- 8. permutation tests (PI 2026-11-27): main measure, main window; fmid all four tests, mid the stage-2 tests (ties, theta) ----
 if has 8; then
   for SM in fmid mid; do
-    TS_=$([ $SM = fmid ] && echo 1,2,3,4 || echo 2,3,4)
-    PST="$(h R/permutation.R) $(h R/lib/s2.R) $(h R/lib/s2_fit.R) $(h R/lib/s2_cell.R) $(h R/lib/sry.R) $(h $PP/builds/w${WINDOW_MAIN}_${SM}/s2_meta.rds) $(h $O/dumps/long_init_bon$(wtag $WINDOW_MAIN)_relyear_${SM}.rds) $(h $MAINF) $(h $S2/edges/edges_book_raw.rds) $N_PERM $TS_"
+    TS_=$([ $SM = fmid ] && echo 1,2,3,4,5 || echo 2,3,4)   # test 5 = coalition-label permutation (PI 2026-12-21)
+    PST="$(h R/permutation.R) $(h R/lib/s2.R) $(h R/lib/s2_fit.R) $(h R/lib/s2_cell.R) $(h R/lib/sry.R) $(h $PP/builds/w${WINDOW_MAIN}_${SM}/s2_meta.rds) $(h $DUMPS/long_init_bon$(wtag $WINDOW_MAIN)_relyear_${SM}.rds) $(h $MAINF) $(h $S2/edges/edges_book_raw.rds) $N_PERM $TS_"
     if [ -s $PP/permutation/$SM/permutation_results.csv ] && fresh $PP/permutation/$SM/permutation_results.csv "$PST"; then say "permutation $SM up to date (skipped)"; continue; fi
-    runR "observed|permutations usable|reusing|PERMUTATION_DONE|Error" R/permutation.R --build=$PP/builds/w${WINDOW_MAIN}_${SM} --dump=$O/dumps/long_init_bon$(wtag $WINDOW_MAIN)_relyear_${SM}.rds \
+    runR "observed|permutations usable|reusing|PERMUTATION_DONE|Error" R/permutation.R --build=$PP/builds/w${WINDOW_MAIN}_${SM} --dump=$DUMPS/long_init_bon$(wtag $WINDOW_MAIN)_relyear_${SM}.rds \
       --positions=$MAINF --spec="$MAIN_SPEC" --edges_dir=$S2/edges --out=$PP/permutation/$SM --n_perm=$N_PERM --cores=$CORES --tests=$TS_ || die "permutation $SM failed"
     stamp $PP/permutation/$SM/permutation_results.csv "$PST"
   done
@@ -163,14 +176,29 @@ if has 8; then
 fi
 ## ---- 9. manuscript tables and figures (PI 2026-12-11): summary statistics, joining by ties, paper figures, LaTeX tables (into $PP/tex, $PP/figures) ----
 if has 9; then
-  SM=fmid; MB=$PP/builds/w${WINDOW_MAIN}_${SM}; MD=$O/dumps/long_init_bon$(wtag $WINDOW_MAIN)_relyear_${SM}.rds; mkdir -p $PP/tex $PP/figures
+  SM=fmid; MB=$PP/builds/w${WINDOW_MAIN}_${SM}; MD=$DUMPS/long_init_bon$(wtag $WINDOW_MAIN)_relyear_${SM}.rds; mkdir -p $PP/tex $PP/figures
   runR "TABLE_SUMMARY_DONE|Error" R/table_summary.R --build=$MB --dump=$MD --positions=$MAINF --spec="$MAIN_SPEC" --edges_dir=$S2/edges --out=$PP/tex || die "summary statistics failed"
   for SMT in fmid mid; do MEO=$PP/marginal_effects$([ $SMT = mid ] && echo _mid || echo "")   # ties figure, fatal (main text) and all MIDs (appendix); resumes from saved blocks
-    runR "point fit|block|usable|FIG_TIES_DONE|Error" R/fig_ties.R --build=$PP/builds/w${WINDOW_MAIN}_${SMT} --dump=$O/dumps/long_init_bon$(wtag $WINDOW_MAIN)_relyear_${SMT}.rds \
+    runR "point fit|block|usable|FIG_TIES_DONE|Error" R/fig_ties.R --build=$PP/builds/w${WINDOW_MAIN}_${SMT} --dump=$DUMPS/long_init_bon$(wtag $WINDOW_MAIN)_relyear_${SMT}.rds \
       --positions=$MAINF --spec="$MAIN_SPEC" --edges_dir=$S2/edges --out=$MEO --n_boot=$B_CELL --cores=$CORES || die "ties figure $SMT failed"
   done
   runR "wrote|skipped|PAPER_FIGURES_DONE|Error" R/paper_figures.R --paper=$PP || die "paper figures failed"
   runR "wrote|TABLES_TEX_DONE|mismatch|Error" R/tables_tex.R --paper=$PP || die "LaTeX tables failed"
   say "9 manuscript tables and figures done ($PP/tex, $PP/figures)"
+fi
+## ---- 10. MAIN two-stage model (PI 2026-12-21): lead1 stage 1 (between targets) + theta + MONTHLY stage 2 with live sides, dispute Bayesian
+## bootstrap (B_MAIN draws) of both stages; fmid = main text, mid = appendix. Needs MAIN_FRAME=lead1 (R/s2_monthly_main.R checks the frame).
+if has 10; then
+  [ "$MAIN_FRAME" = lead1 ] || die "step 10 needs MAIN_FRAME=lead1"
+  for SM in fmid mid; do
+    BDM=$PP/builds/w${WINDOW_MAIN}_${SM}; DPM=$DUMPS/long_init_bon$(wtag $WINDOW_MAIN)_relyear_${SM}.rds; OM=$PP/monthly_main/$SM
+    [ -s $BDM/s2_meta.rds ] && [ -s $DPM ] || die "step 10: missing build $BDM or dump $DPM"
+    MMS="$(h R/s2_monthly_main.R) $(h R/lib/s2.R) $(h R/lib/s2_fit.R) $(h R/lib/s2_cell.R) $(h R/lib/sry.R) $(h $BDM/s2_meta.rds) $(h $BDM/s2_monthly_w${WINDOW_MAIN}.rds) $(h $DPM) $(h $MAINF) B$B_MAIN"
+    if [ -s $OM/monthly_main_table.csv ] && fresh $OM/monthly_main_table.csv "$MMS"; then say "monthly main $SM up to date (skipped)"; continue; fi
+    runR "point:|monthly rows|bootstrap:|MONTHLY_MAIN_DONE|Error" R/s2_monthly_main.R --build=$BDM --dump=$DPM --positions=$MAINF --spec="$MAIN_SPEC" \
+      --edges_dir=$S2/edges --out=$OM --B=$B_MAIN --cores=$CORES || die "monthly main $SM failed"
+    stamp $OM/monthly_main_table.csv "$MMS"
+  done
+  say "10 main two-stage model (monthly stage 2) done ($PP/monthly_main)"
 fi
 [ -z "$GAPS" ] && say "PAPER_DONE" || { say "PAPER_DONE_WITH_GAPS:$GAPS (rerun the same command to retry ERROR cells)"; exit 3; }

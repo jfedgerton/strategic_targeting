@@ -11,16 +11,20 @@
 ##   A_dropcoal model A without the 6 disputes with the most coalition events, in both stages (--variant=dropcoal --n=6)
 ##   C_dispwt / C_dropcoal  model C on the same two robustness frames (the A_* variant dump, then --variant=pool)
 ##   B, B_dispwt, B_dropcoal  model B (coalition events split by 1 vs 2+ partners, --variant=count) on the main and the two robustness frames
+## PI 2026-12-21 stage-1 counting frames (06_make_variants.R): the MAIN stage 1 is A_lead1 (one decision per dispute: the dispute's earliest COW
+##   originator; window-promoted co-originators are stage-2 entries only); its coalition flag is the dump's window, so the windows dimension is the
+##   onset-window sweep. A_leadonly (F3: every COW originator, unweighted) and A_leadentry (F4: every COW originator, weight 1 / initiating-side
+##   size at entry) run on the named measures, as the other robustness frames. A (F1, per event) and A_dispwt (F2) are unchanged.
 ## Scope: A, B, C over every measure (all layer combinations, incl. the 236 grid measures); *_dispwt and *_dropcoal over the named measures only.
 ## Order in a fresh output folder: run_all.sh (TYPES=init; it runs run_paper.sh step 1 itself for the book and grid positions),
 ## then run_stage2.sh steps 1-2 (edges, builds for every window x sample), then this script.
 ## Steps (each resumable): 1 variant dumps; 2 sweeps; 3 directional-consistency summary (R/consistency.R)
 ## Mechanics check: OUT=output_test WINDOWS="0 1" MV_MAX_CELLS=2 MV_POS="positions_core_BOOKraw_ptadesta.rds,positions_core_Graw.rds" ./run_multiverse.sh
-## Usage: OUT=output_v5 ./run_multiverse.sh        (optional: MV_STEPS="1 2 3", MV_MODELS="A B C A_dispwt B_dispwt C_dispwt A_dropcoal B_dropcoal C_dropcoal", MV_WINDOWS="0 1 2 3 4 5 6", MV_MAX_CELLS=0)
+## Usage: OUT=output_v5 ./run_multiverse.sh        (optional: MV_STEPS="1 2 3", MV_MODELS="A A_lead1 B C A_dispwt B_dispwt C_dispwt A_dropcoal B_dropcoal C_dropcoal A_leadonly A_leadentry", MV_WINDOWS="0 1 2 3 4 5 6", MV_MAX_CELLS=0)
 set -euo pipefail
 cd "$(dirname "$0")"; source config.sh
 O="${OUT:-output_init}"; S2=$O/stage2; MV=$O/multiverse; mkdir -p $MV/{dumps,sweep,summary,logs}
-STEPS="${MV_STEPS:-1 2 3}"; MODELS="${MV_MODELS:-A B C A_dispwt B_dispwt C_dispwt A_dropcoal B_dropcoal C_dropcoal}"
+STEPS="${MV_STEPS:-1 2 3}"; MODELS="${MV_MODELS:-A A_lead1 B C A_dispwt B_dispwt C_dispwt A_dropcoal B_dropcoal C_dropcoal A_leadonly A_leadentry}"
 ## PI 2026-12-19: the full sweep over every layer combination is A, B and C; the robustness frames (*_dispwt, *_dropcoal) run on the named
 ## measures only (the main book measure and its IGO-hyperedge counterpart), every window x sample
 NAMED="${MAIN_SPEC};Graw_hyper_book|igo+def+off+dca+pta|pr"; MVW="${MV_WINDOWS:-$WINDOWS}"; MAXC="${MV_MAX_CELLS:-0}"
@@ -34,7 +38,7 @@ fresh() { [ -s "$1.stamp" ] && [ "$(cat "$1.stamp")" = "$2" ]; }
 stamp() { echo "$2" > "$1.stamp.tmp" && mv "$1.stamp.tmp" "$1.stamp"; }
 wtag() { [ "$1" -gt 0 ] && echo "_w${1}d" || echo ""; }
 [ -e $O/.created_by_run_all ] || die "$O is not a run_all.sh output folder"
-for M in $MODELS; do case $M in A|B|C|A_dispwt|B_dispwt|C_dispwt|A_dropcoal|B_dropcoal|C_dropcoal) ;; *) die "unknown model $M";; esac; done
+for M in $MODELS; do case $M in A|B|C|A_dispwt|B_dispwt|C_dispwt|A_dropcoal|B_dropcoal|C_dropcoal|A_lead1|A_leadonly|A_leadentry) ;; *) die "unknown model $M";; esac; done
 POSD=$O/positions
 ALLPOS=$(ls "$POSD"/positions_*.rds 2>/dev/null | grep -v positions_cmp | paste -sd, - || true)
 ## MV_POS (mechanics checks only): restrict to the listed positions files, e.g. MV_POS="positions_core_BOOKraw_ptadesta.rds,positions_core_Graw.rds"
@@ -45,21 +49,23 @@ ls "$POSD"/positions_core_G*.rds > /dev/null 2>&1 || die "grid positions missing
 say "model multiverse | commit $(git rev-parse --short HEAD) | out $MV | models $MODELS | windows $MVW | positions files $(echo $ALLPOS | tr ',' '\n' | wc -l | tr -d ' ') | cores $CORES"
 
 base_dump() { echo $O/dumps/long_init_bon$(wtag $1)_relyear_$2.rds; }
-model_dump() { local M=$1 W=$2 SM=$3; case $M in A) base_dump $W $SM;; C) echo $MV/dumps/pool$(wtag $W)_$SM.rds;; A_dispwt) echo $MV/dumps/dispwt$(wtag $W)_$SM.rds;; A_dropcoal) echo $MV/dumps/dropcoal6$(wtag $W)_$SM.rds;; C_dispwt) echo $MV/dumps/dispwt_pool$(wtag $W)_$SM.rds;; C_dropcoal) echo $MV/dumps/dropcoal6_pool$(wtag $W)_$SM.rds;; B) echo $MV/dumps/count$(wtag $W)_$SM.rds;; B_dispwt) echo $MV/dumps/dispwt_count$(wtag $W)_$SM.rds;; B_dropcoal) echo $MV/dumps/dropcoal6_count$(wtag $W)_$SM.rds;; esac; }
+model_dump() { local M=$1 W=$2 SM=$3; case $M in A) base_dump $W $SM;; C) echo $MV/dumps/pool$(wtag $W)_$SM.rds;; A_dispwt) echo $MV/dumps/dispwt$(wtag $W)_$SM.rds;; A_dropcoal) echo $MV/dumps/dropcoal6$(wtag $W)_$SM.rds;; C_dispwt) echo $MV/dumps/dispwt_pool$(wtag $W)_$SM.rds;; C_dropcoal) echo $MV/dumps/dropcoal6_pool$(wtag $W)_$SM.rds;; B) echo $MV/dumps/count$(wtag $W)_$SM.rds;; B_dispwt) echo $MV/dumps/dispwt_count$(wtag $W)_$SM.rds;; B_dropcoal) echo $MV/dumps/dropcoal6_count$(wtag $W)_$SM.rds;; A_lead1) echo $MV/dumps/lead1$(wtag $W)_$SM.rds;; A_leadonly) echo $MV/dumps/leadonly$(wtag $W)_$SM.rds;; A_leadentry) echo $MV/dumps/leadentry$(wtag $W)_$SM.rds;; esac; }
 
 ## ---- 1. variant dumps ----
 if has 1; then
   for W in $MVW; do for SM in fmid mid; do
     BD=$(base_dump $W $SM); [ -s $BD ] || die "missing stage-1 dump $BD"
     ## A-side frames first (C_* models pool them), so the order below matters
-    for M in A_dispwt A_dropcoal B C B_dispwt C_dispwt B_dropcoal C_dropcoal; do
+    for M in A_dispwt A_dropcoal B C B_dispwt C_dispwt B_dropcoal C_dropcoal A_lead1 A_leadonly A_leadentry; do
       [[ " $MODELS " == *" $M "* ]] || { [[ $M == A_* ]] && [[ " $MODELS " == *" C_${M#A_} "* || " $MODELS " == *" B_${M#A_} "* ]]; } || continue
       F=$(model_dump $M $W $SM); SRC=$BD
       case $M in C) ARGS="--variant=pool";; A_dispwt) ARGS="--variant=dispwt";; A_dropcoal) ARGS="--variant=dropcoal --n=6";;
                  C_dispwt) SRC=$(model_dump A_dispwt $W $SM); ARGS="--variant=pool";; C_dropcoal) SRC=$(model_dump A_dropcoal $W $SM); ARGS="--variant=pool";;
-                 B) ARGS="--variant=count";; B_dispwt) SRC=$(model_dump A_dispwt $W $SM); ARGS="--variant=count";; B_dropcoal) SRC=$(model_dump A_dropcoal $W $SM); ARGS="--variant=count";; esac
+                 B) ARGS="--variant=count";; B_dispwt) SRC=$(model_dump A_dispwt $W $SM); ARGS="--variant=count";; B_dropcoal) SRC=$(model_dump A_dropcoal $W $SM); ARGS="--variant=count";;
+                 A_lead1) ARGS="--variant=lead1";; A_leadonly) ARGS="--variant=leadonly";;
+                 A_leadentry) CLF=$S2/builds/w${W}_${SM}/s2_classification_w0_6.rds; [ -s $CLF ] || die "missing $CLF (run_stage2.sh step 2)"; ARGS="--variant=leadentry --classification=$CLF --window=$W";; esac
       [ -s $SRC ] || die "missing source dump $SRC for $M"
-      ST="$(h R/06_make_variants.R) $(h $SRC) $ARGS"
+      ST="$(h R/06_make_variants.R) $(h $SRC) $ARGS"; [ $M = A_leadentry ] && ST="$ST $(h $CLF)"
       { [ -s $F ] && fresh $F "$ST"; } && continue
       runR "pool:|dispwt:|dropcoal:|count:|wrote|Error" R/06_make_variants.R $SRC $F $ARGS || die "variant dump $M w$W $SM failed"
       stamp $F "$ST"
@@ -78,7 +84,7 @@ if has 2; then
     ## stage 2 alone is fitted only where the stage-2 rows or design differ (PI 2026-12-19): A, C, A_dropcoal, C_dropcoal. B* and *_dispwt change
     ## stage 1 only, so their stage-2-alone fit would repeat A's (or C's, or the dropcoal frame's) exactly.
     S2A=0; case $M in A|C|A_dropcoal|C_dropcoal) S2A=1;; esac
-    SPECARG=""; [[ $M == *_* ]] && SPECARG="--specs=$NAMED"
+    SPECARG=""; [[ $M == *_* && $M != A_lead1 ]] && SPECARG="--specs=$NAMED"   # A_lead1 (MAIN stage 1) sweeps every measure
     runR "measures|census|S2_SWEEP_DONE|S2_SWEEP_GAPS|Error" R/s2_05_sweep.R --build=$BLD --dump=$DP --edges_dir=$S2/edges --out=$MV/sweep/${M}/w${W}_${SM} \
       --positions=$ALLPOS --design=$DES --s2alone=$S2A --cores=$CORES --max_cells=$MAXC $SPECARG && rc=0 || rc=$?
     if [ $rc -eq 3 ]; then say "WARNING: $M w$W $SM finished with gaps (rerun to retry)"; GAPS="$GAPS ${M}_w${W}_${SM}"; elif [ $rc -ne 0 ]; then die "sweep $M w$W $SM failed (exit $rc)"; fi

@@ -101,8 +101,10 @@ writeLines(lines, file.path(OUT, "consistency_by_hypothesis.tex"))
 
 ## ---- specification curves (joint estimation; model C recruitment rows for H2 / H3) ----
 P <- S[estimation %in% c("joint", "joint_recruitment", "stage1_alone")]   # review F7: stage-1 hypotheses on the between-target S1NF (the doc's main statistic)
-P[, family := sub("_(dispwt|dropcoal)", "", model)]   # A, B:coal1, B:coal2p, C (colour)
-P[, frame := fifelse(grepl("_dispwt", model), "dispute-weighted", fifelse(grepl("_dropcoal", model), "top-6 coalition disputes dropped", "main"))]   # shape
+P[, family := sub("_(dispwt|dropcoal|lead1|leadonly|leadentry)", "", model)]   # A, B:coal1, B:coal2p, C (colour)
+P[, frame := fcase(grepl("_dispwt", model), "dispute-weighted", grepl("_dropcoal", model), "top-6 coalition disputes dropped",   # shape
+                    grepl("_lead1", model), "one decision per dispute (main)", grepl("_leadonly", model), "COW originators only",
+                    grepl("_leadentry", model), "COW originators, entry-weighted", default = "per event")]
 P[, rk := frank(est, ties.method = "first"), by = .(hyp, model, estimation)]
 P[, panel := paste0(hyp, ": ", label, ifelse(estimation == "joint_recruitment", " (C: recruitment)", ""))]
 P[, panel := gsub("(.{1,38})(\\s|$)", "\\1\n", panel)]   # two-line facet text, no angled labels
