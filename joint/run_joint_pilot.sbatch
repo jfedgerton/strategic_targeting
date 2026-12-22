@@ -12,6 +12,6 @@
 ## Joint stage 1-2 model (shared target RE + stage-2 dispute RE), 4 chains x (1000 warmup + 1000 draws), seed 123.
 ## Submit from the repo root: mkdir -p joint/out && sbatch joint/run_joint_pilot.sbatch
 set -euo pipefail
-module load r/4.2.1
+module load r/4.2.1 gcc/13.4.0
 [ -n "${CMDSTAN:-}" ] && echo "CMDSTAN=$CMDSTAN"
 Rscript joint/joint_fit.R 4 1000 1000

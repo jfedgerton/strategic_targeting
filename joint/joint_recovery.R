@@ -10,6 +10,7 @@
 ## offset is tested. Known limits (audit C): the stage-1 coalition flag and the stage-2 risk sets are held at their observed values.
 ## Output: joint/out/recovery/<scenario>_<rep>.rds and .csv (truth, posterior mean, 95% interval, coverage, R-hat, ESS)
 suppressPackageStartupMessages({library(cmdstanr); library(data.table); library(posterior)})
+if (dir.exists("joint/cmdstan/cmdstan-2.38.0")) set_cmdstan_path("joint/cmdstan/cmdstan-2.38.0")   # project-local build (gcc 13.4)
 a <- commandArgs(trailingOnly = TRUE); SCN <- a[1]; REP <- as.integer(a[2])
 stopifnot(SCN %in% c("a", "b", "c03", "c05", "d"), is.finite(REP))
 OUT <- "joint/out/recovery"; dir.create(OUT, showWarnings = FALSE, recursive = TRUE)

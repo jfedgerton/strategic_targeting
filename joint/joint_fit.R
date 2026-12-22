@@ -3,6 +3,7 @@
 ## Inputs: joint/standata.rds (built in the cloud by joint_build.R + joint_prep.R), joint/joint_model.stan
 ## Outputs: joint/out/fit_<stamp>.rds (cmdstanr fit), joint/out/summary_<stamp>.csv, joint/out/session_<stamp>.txt
 suppressPackageStartupMessages({library(cmdstanr); library(data.table); library(posterior)})
+if (dir.exists("joint/cmdstan/cmdstan-2.38.0")) set_cmdstan_path("joint/cmdstan/cmdstan-2.38.0")   # project-local build (gcc 13.4)
 a <- commandArgs(trailingOnly = TRUE); CH <- if (length(a) >= 1) as.integer(a[1]) else 4L
 WU <- if (length(a) >= 2) as.integer(a[2]) else 1000L; DR <- if (length(a) >= 3) as.integer(a[3]) else 1000L
 stopifnot(file.exists("joint/standata.rds"), file.exists("joint/joint_model.stan"))
