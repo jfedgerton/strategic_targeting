@@ -1,8 +1,9 @@
 ## Joint model, steps 2-3: Stan data (standardized design), 5% subsample of stay-out rows, and the no-RE reference fits.
-## Runs in the project R env (needs the pipeline's fit_mnl). Output: .cache/joint/standata.rds
-source("/root/claude-science-work/claude-042486f3/scripts/s2_setup.R")
+## Runs in the project R env (needs the pipeline's fit_mnl). Output: joint/standata.rds
+## G-038: run from the repo root with JOINT_INPUTS set (see joint/joint_setup.R)
+source("joint/joint_setup.R")
 set.seed(123)
-OUTJ <- "/root/claude-science-work/claude-042486f3/.cache/joint"
+OUTJ <- "joint"
 J <- readRDS(file.path(OUTJ, "jd.rds")); S1 <- copy(J$s1); M <- copy(J$s2); dsn <- J$dsn; RATE <- 0.05
 sidx <- function(cc) { i <- match(cc, J$states); stopifnot(!anyNA(i)); i }
 

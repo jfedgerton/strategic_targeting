@@ -38,7 +38,7 @@ run_cell <- function(cl) {
   B <- s2_base(file.path(BR, sprintf("w%d_%s", cl$window, cl$sample))); W_REF <<- B$window; stopifnot(W_REF == cl$window)
   dump <- readRDS(file.path(DD, sprintf("long_init_bon%s_relyear_%s.rds", wtag(cl$window), cl$sample)))
   cm <- if (is.null(dump$coorig_months)) 0L else as.integer(dump$coorig_months); smp <- c(stage1 = "fmid", gml = "fmid", mid = "mid")[[B$meta$fatal_def]]
-  if (dump$types != "init" || cm != cl$window || dump$sample != cl$sample || smp != cl$sample) stop("dump/build/cell mismatch for ", cl$cell_id)
+  if (!grepl("^init(_lead1|_leadonly|_leadentry)?$", dump$types) || cm != cl$window || dump$sample != cl$sample || smp != cl$sample) stop("dump/build/cell mismatch for ", cl$cell_id)
   pz <- readRDS(file.path(PD, cl$file)); key <- as.data.table(pz$key); R <- pz$R[, cl$spec_id]; arm <- arm_of(cl$file)
   if (startsWith(cl$file, "positions_core_G")) grid_check_provenance(pz, file.path(EDIR, "grid_layers.rds"))   # GPT P2-5
   E <- s2_spec_edges(arm, cl$spec_id, EDIR); D <- s1_add_tie(s1_prepare(dump, key, R), E, dump$roles); X <- s2_prepare(B, key, R, E)

@@ -18,7 +18,7 @@ dir.create(OUT, showWarnings = FALSE, recursive = TRUE)
 ## ---- 1. inputs (as R/marginal_effects.R) ----
 B <- s2_base(BUILD); W_REF <- B$window; dump <- readRDS(DUMPF)
 cm <- if (is.null(dump$coorig_months)) 0L else as.integer(dump$coorig_months); smp <- c(stage1 = "fmid", gml = "fmid", mid = "mid")[[B$meta$fatal_def]]
-if (dump$types != "init" || cm != W_REF || dump$sample != smp) stop("dump / build mismatch (window or sample)")
+if (!grepl("^init(_lead1|_leadonly|_leadentry)?$", dump$types) || cm != W_REF || dump$sample != smp) stop("dump / build mismatch (window or sample)")
 pz <- readRDS(POSF); key <- as.data.table(pz$key); stopifnot(SPEC %in% colnames(pz$R)); R <- pz$R[, SPEC]
 E <- s2_spec_edges("core", SPEC, EDIR); D <- s1_prepare(dump, key, R); X <- s2_prepare(B, key, R, E)
 KEEP <- unique(c("dispnum", "ccode", "y", "H", "likely", "dM_kA", "dR_kA", "dM_kB", "dR_kB", unlist(S2_REF_DESIGN))); stopifnot(all(KEEP %in% names(X))); X <- X[, ..KEEP]

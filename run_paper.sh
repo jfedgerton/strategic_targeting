@@ -110,7 +110,8 @@ if has 3; then
   ## missing-data robustness (PI 2026-11-24): year t when t - 1 does not exist (new states), stage 2 only (stage 1 comes from the run_all dumps);
   ## a --newstate_t=1 build at the main window (fmid) and one bootstrapped cell (B_CELL), Bayesian bootstrap with seed 123. Its dispute list adds
   ## the recovered disputes, so its draws are NOT draw-for-draw identical to the main cell's (re-audit P2)
-  NSB=$PP/robust_newstate/builds/w${WINDOW_MAIN}_fmid; DPN=$DUMPS/long_init_bon$(wtag $WINDOW_MAIN)_relyear_fmid.rds
+  ## G-032: the risk-set builder takes the per-event dump ($O/dumps), as step 2 does; the bootstrap cell below still reads $DUMPS (main frame)
+  NSB=$PP/robust_newstate/builds/w${WINDOW_MAIN}_fmid; DPN=$O/dumps/long_init_bon$(wtag $WINDOW_MAIN)_relyear_fmid.rds
   NST="$(h R/s2_01_build_riskset.R) $(h R/lib/s2.R) $(h R/lib/s2_cell.R) $(h R/lib/sry.R) $(h $S2/edges/edges_book_raw.rds) $(h $DPN) $(h $MAINF) $(h $O/layers_dy.rds) $(h data_entry/manifest.csv) $MAIN_SPEC $WINDOW_MAIN newstate_t"
   if ! { [ -s $NSB/s2_meta.rds ] && fresh $NSB/.build "$NST"; }; then rm -rf $NSB
     runR "acceptance|FAILED|written|newstate_t|Error" R/s2_01_build_riskset.R --data_entry=data_entry --layers=$O/layers_dy.rds --positions=$MAINF --poscol="$MAIN_SPEC" \
@@ -193,7 +194,7 @@ if has 10; then
   for SM in fmid mid; do
     BDM=$PP/builds/w${WINDOW_MAIN}_${SM}; DPM=$DUMPS/long_init_bon$(wtag $WINDOW_MAIN)_relyear_${SM}.rds; OM=$PP/monthly_main/$SM
     [ -s $BDM/s2_meta.rds ] && [ -s $DPM ] || die "step 10: missing build $BDM or dump $DPM"
-    MMS="$(h R/s2_monthly_main.R) $(h R/lib/s2.R) $(h R/lib/s2_fit.R) $(h R/lib/s2_cell.R) $(h R/lib/sry.R) $(h $BDM/s2_meta.rds) $(h $BDM/s2_monthly_w${WINDOW_MAIN}.rds) $(h $DPM) $(h $MAINF) B$B_MAIN"
+    MMS="$(h R/s2_monthly_main.R) $(h R/lib/s2.R) $(h R/lib/s2_fit.R) $(h R/lib/s2_cell.R) $(h R/lib/sry.R) $(for f in $BDM/*.rds; do h $f; done) $(for f in $S2/edges/edges_book_raw.rds $S2/edges/edges_book_c12.rds; do [ -s $f ] && h $f; done) $(h $DPM) $(h $MAINF) B$B_MAIN"   # G-035: every build file and the BOOK edge files
     if [ -s $OM/monthly_main_table.csv ] && fresh $OM/monthly_main_table.csv "$MMS"; then say "monthly main $SM up to date (skipped)"; continue; fi
     runR "point:|monthly rows|bootstrap:|MONTHLY_MAIN_DONE|Error" R/s2_monthly_main.R --build=$BDM --dump=$DPM --positions=$MAINF --spec="$MAIN_SPEC" \
       --edges_dir=$S2/edges --out=$OM --B=$B_MAIN --cores=$CORES || die "monthly main $SM failed"

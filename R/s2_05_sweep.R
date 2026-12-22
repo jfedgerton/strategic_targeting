@@ -25,8 +25,8 @@ B <- s2_base(BUILD); W_REF <- B$window; dump <- readRDS(DUMPF)
 ## the stage-1 dump must be the init frame of the same window and sample as the stage-2 build
 cm <- if (is.null(dump$coorig_months)) 0L else as.integer(dump$coorig_months)
 smp <- c(stage1 = "fmid", gml = "fmid", mid = "mid")[[B$meta$fatal_def]]
-## PI 2026-12-19: model variants of the init frame (06_make_variants.R: _count, _dispwt, _dropcoalN, _pool) are allowed; model C needs the pooled frame
-if (!grepl("^init(_dispwt|_dropcoal[0-9]+)?(_count|_pool)?$", dump$types) || cm != W_REF || dump$sample != smp) stop(sprintf("dump (%s, window %d, %s) does not match the build (init[variant], window %d, %s)", dump$types, cm, dump$sample, W_REF, smp))
+## PI 2026-12-19 / G-031: model and lead-frame variants of the init frame (_lead1/_leadonly/_leadentry, PI 2026-12-21) (06_make_variants.R: _count, _dispwt, _dropcoalN, _pool) are allowed; model C needs the pooled frame
+if (!grepl("^init(_dispwt|_dropcoal[0-9]+|_lead1|_leadonly|_leadentry)?(_count|_pool)?$", dump$types) || cm != W_REF || dump$sample != smp) stop(sprintf("dump (%s, window %d, %s) does not match the build (init[variant], window %d, %s)", dump$types, cm, dump$sample, W_REF, smp))
 if ((DESIGN == "C") != grepl("_pool$", dump$types)) stop("--design=C requires the pooled (_pool) dump and the pooled dump requires --design=C")
 DROPD <- if (is.null(dump$dropped_disputes)) character(0) else as.character(dump$dropped_disputes)   # dropcoal: the same disputes leave stage 2
 logf("stage-2 sweep %s | build %s (window %d, fatal_def %s) | dump %s (%s) | design %s | stage-2 alone %s | set %s | cores %d", format(Sys.time()), BUILD, W_REF, B$meta$fatal_def, basename(DUMPF), dump$types, DESIGN, S2ALONE, SET, CORES)

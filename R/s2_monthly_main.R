@@ -87,13 +87,18 @@ say("point: stage 1 coal-bil M %.2f R %.2f diagonal %.2f | stage 2 on %d dispute
 
 ## ---- 5. dispute Bayesian bootstrap (resumable in blocks; draws identical across reruns: boot_weights seed 123) ------------------------
 disp_all <- sort(unique(c(as.integer(D$disp), M$dispnum))); WTS <- boot_weights(disp_all, NB)
-SIG <- paste(c(SPEC, NB, tools::md5sum(c(DUMPF, POSF, file.path(BUILD, "s2_meta.rds"), file.path(BUILD, sprintf("s2_monthly_w%d.rds", W_REF)), normalizePath(this_file),
+## G-035: the signature covers every build file the model reads (rosters, disputes, monthly rows, surface inputs, classification, one-shot rows),
+## the spec's edge file, the dump, the positions and the code
+EF <- if (startsWith(SPEC, "BOOKraw_")) file.path(EDIR, "edges_book_raw.rds") else if (startsWith(SPEC, "BOOKc12_")) file.path(EDIR, "edges_book_c12.rds") else
+  stop("step 10 is defined for the BOOK main measures; no edge file rule for ", SPEC)
+stopifnot(file.exists(EF))
+SIG <- paste(c(SPEC, NB, tools::md5sum(c(DUMPF, POSF, EF, unname(s2_build_files(BUILD, "build")), normalizePath(this_file),
                                            file.path(RD, "lib", c("s2.R", "s2_fit.R", "s2_cell.R", "sry.R"))))), collapse = ",")
 DRF <- file.path(OUT, "monthly_main_draws.rds"); QN <- names(P0$q)
 DR <- if (file.exists(DRF)) { z <- readRDS(DRF); if (identical(z$sig, SIG)) z$M else { say("inputs changed: draws restarted"); NULL } } else NULL
 if (is.null(DR)) DR <- matrix(NA_real_, NB, length(QN), dimnames = list(NULL, QN))
 todo <- which(rowSums(!is.na(DR)) == 0)   # draws not yet run (a failed draw stays all-NA and is retried on a rerun)
-for (st in seq(1, length(todo), by = BLOCK)) { if (!length(todo)) break
+if (length(todo)) for (st in seq(1, length(todo), by = BLOCK)) {   # G-034: a finished run resumes without building an empty sequence
   ii <- todo[st:min(st + BLOCK - 1L, length(todo))]
   L <- mclapply(ii, function(i) tryCatch({ q <- fit_all(WTS[[i]], start_b = P0$f2$b)$q; q[QN] }, error = function(e) rep(NA_real_, length(QN))), mc.cores = CORES, mc.preschedule = FALSE)
   for (j in seq_along(ii)) DR[ii[j], ] <- L[[j]]
@@ -103,11 +108,16 @@ ok <- rowSums(is.na(DR[, !grepl("^O:", QN), drop = FALSE])) == 0
 say("bootstrap: %d of %d draws usable", sum(ok), NB); if (sum(ok) < 0.9 * NB) stop(sprintf("only %d of %d bootstrap draws usable", sum(ok), NB))
 
 ## ---- 6. summary table ------------------------------------------------------------------------------------------------------------------
+## G-033: two-sided bootstrap p with the finite-draw correction, p = min(1, 2 min((#{x <= 0} + 1) / (n + 1), (#{x >= 0} + 1) / (n + 1))), so
+## p >= 2 / (n + 1) > 0; significance marks are printed only with at least MIN_MARK_DRAWS valid draws for that quantity (my pick: 200; a
+## smoke test with B = 4 printed *** on intervals that excluded the point). Below it the table keeps p_boot but leaves sig empty.
+MIN_MARK_DRAWS <- 200L
 mark <- function(p) ifelse(p < .001, "***", ifelse(p < .01, "**", ifelse(p < .05, "*", ifelse(p < .1, "\u2020", ""))))
-SM <- rbindlist(lapply(QN, function(q) { x <- DR[ok, q]; x <- x[is.finite(x)]
-  p <- if (length(x)) min(1, 2 * min(mean(x <= 0), mean(x >= 0))) else NA_real_
+if (sum(ok) < MIN_MARK_DRAWS) say("WARNING: %d usable draws (< %d): no significance marks will be printed", sum(ok), MIN_MARK_DRAWS)
+SM <- rbindlist(lapply(QN, function(q) { x <- DR[ok, q]; x <- x[is.finite(x)]; n <- length(x)
+  p <- if (n) min(1, 2 * min((sum(x <= 0) + 1) / (n + 1), (sum(x >= 0) + 1) / (n + 1))) else NA_real_
   data.table(quantity = q, point = PT[quantity == q, est], analytic_se = PT[quantity == q, se], boot_median = median(x),
-             lo95 = unname(quantile(x, .025)), hi95 = unname(quantile(x, .975)), p_boot = p, sig = mark(p), n_draws = length(x)) }))
+             lo95 = unname(quantile(x, .025)), hi95 = unname(quantile(x, .975)), p_boot = p, sig = if (n >= MIN_MARK_DRAWS) mark(p) else "", n_draws = n) }))
 fwrite(SM, file.path(OUT, "monthly_main_table.csv"))
 print(SM[, .(quantity, point = round(point, 2), lo95 = round(lo95, 2), hi95 = round(hi95, 2), sig)], nrows = 200)
 say("MONTHLY_MAIN_DONE %s (%.1f min)", OUT, as.numeric(difftime(Sys.time(), t0, units = "mins")))

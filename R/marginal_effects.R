@@ -20,7 +20,7 @@ dir.create(OUT, showWarnings = FALSE, recursive = TRUE)
 B <- s2_base(BUILD); W_REF <- B$window; dump <- readRDS(DUMPF)
 ## dump / build pairing, as R/s2_07_boot_cells.R (audit 2026-11-24)
 cm <- if (is.null(dump$coorig_months)) 0L else as.integer(dump$coorig_months); smp <- c(stage1 = "fmid", gml = "fmid", mid = "mid")[[B$meta$fatal_def]]
-if (dump$types != "init" || cm != W_REF || dump$sample != smp) stop("dump / build mismatch (window or sample)")
+if (!grepl("^init(_lead1|_leadonly|_leadentry)?$", dump$types) || cm != W_REF || dump$sample != smp) stop("dump / build mismatch (window or sample)")
 pz <- readRDS(POSF); key <- as.data.table(pz$key); stopifnot(SPEC %in% colnames(pz$R)); R <- pz$R[, SPEC]
 E <- s2_spec_edges("core", SPEC, EDIR); D <- s1_prepare(dump, key, R); X <- s2_prepare(B, key, R, E)
 ## keep only the columns the fits and curves use (audit 2026-11-24: a full 99-column copy per grid point used ~1.4 GB per process)

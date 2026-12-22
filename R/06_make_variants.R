@@ -229,11 +229,19 @@ if (VAR == "dropcoal") {
 ## the initiating side within the dump's window of onset (the onset-window sweep is the windows dimension).
 if (VAR %in% c("leadonly", "leadentry", "lead1")) {
   stopifnot("orig_joiner" %in% names(D), identical(d$roles, c("bil", "coal")), all(D$type %in% 0:1))
-  ch0 <- unique(D[chosen == 1L, .(ev_id, disp, c1, type, w, orig_joiner)]); stopifnot(!anyDuplicated(ch0$ev_id), !anyNA(ch0$orig_joiner))
+  ch0 <- unique(D[chosen == 1L, .(ev_id, disp, yr, c1, c2, type, w, orig_joiner)]); stopifnot(!anyDuplicated(ch0$ev_id), !anyNA(ch0$orig_joiner))
   lead <- ch0[orig_joiner == FALSE]
+  ## G-037: disputes that lose every stage-1 decision (all their events are window-promoted co-originators) are logged and kept on the dump
+  lost <- setdiff(unique(ch0$disp), unique(lead$disp)); d$lead_excluded_disputes <- sort(lost)
+  logf("%s: %d dispute(s) have no COW-originator event and leave stage 1 (all events are window-promoted co-originators)%s", VAR, length(lost),
+       if (length(lost)) paste0(": ", paste(sort(lost), collapse = " ")) else "")
   if (VAR == "lead1") {
-    ## one decision per dispute: the dispute's earliest COW originator event (smallest ev_id among its lead events); pipeline unit weight kept
-    lead <- lead[order(ev_id)][, .SD[1], by = disp]; stopifnot(!anyDuplicated(lead$disp))
+    ## one decision per dispute (G-036): among the dispute's COW-originator events, the earliest by year, ties broken by initiator then target
+    ## ccode (explicit and independent of build order; ev_id last only for exact duplicates). COW originators enter at onset, so in practice
+    ## the tie-break decides; on output_test5 this picks the same event as the old min-ev_id rule in all 21 multi-lead disputes.
+    nml <- lead[, .N, by = disp][N > 1L, .N]
+    lead <- lead[order(yr, c1, c2, ev_id)][, .SD[1], by = disp]; stopifnot(!anyDuplicated(lead$disp))
+    logf("lead1: %d dispute(s) with several COW-originator events; kept the earliest by (year, initiator, target)", nml)
   }
   D <- D[ev_id %in% lead$ev_id]
   if (VAR == "leadentry") {

@@ -9,7 +9,8 @@
 #SBATCH --time=02:00:00
 #SBATCH --output=joint/out/cmdstan_setup_%j.log
 ## Project-local CmdStan 2.38.0 built with GCC 13.4 (the shared ~/.cmdstan build does not link under either r/4.2.1's gcc 8.5 or gcc 13).
-## Leaves ~/.cmdstan untouched. First, on the login node (compute nodes may lack internet):
+## Leaves ~/.cmdstan untouched. First, on the login node from the repo root (compute nodes may lack internet; G-039: make both folders first):
+##   mkdir -p joint/cmdstan joint/out
 ##   wget -q -O joint/cmdstan/cmdstan-2.38.0.tar.gz https://github.com/stan-dev/cmdstan/releases/download/v2.38.0/cmdstan-2.38.0.tar.gz
 ## Then submit from the repo root.
 set -euo pipefail

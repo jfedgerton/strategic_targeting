@@ -1,10 +1,11 @@
 ## Joint stage 1-2 model, step 1: build the data (main setup).
 ## Stage 1: one decision per dispute (earliest COW originator lead event), coalition = partner on side A within 1 month of onset.
 ## Stage 2: monthly design as in rebuild_main.R (live sides, mean ties, side sizes, combined share), theta (bbar) removed.
-## Output: .cache/joint/jd.rds (list: s1, s2, TS, states, cols)
-source("/root/claude-science-work/claude-042486f3/scripts/s2_setup.R")
+## Output: joint/jd.rds (list: s1, s2, TS, states, cols)
+## G-038: run from the repo root with JOINT_INPUTS set (see joint/joint_setup.R)
+source("joint/joint_setup.R")
 set.seed(123)
-OUTJ <- "/root/claude-science-work/claude-042486f3/.cache/joint"; dir.create(OUTJ, showWarnings = FALSE, recursive = TRUE)
+OUTJ <- "joint"; dir.create(OUTJ, showWarnings = FALSE, recursive = TRUE)
 CL  <- as.data.table(readRDS(file.path(BUILD, "s2_classification_w0_6.rds")))[W == W_REF]
 ROS <- as.data.table(readRDS(file.path(BUILD, "s2_rosters_carry.rds")))
 DT  <- as.data.table(readRDS(file.path(BUILD, "s2_disputes.rds")))
