@@ -1,7 +1,7 @@
 #!/bin/bash
 #SBATCH --job-name=joint_pilot
-#SBATCH --account=open
-#SBATCH --partition=open
+#SBATCH --account=jfe4_cr_default
+#SBATCH --partition=basic
 #SBATCH --requeue
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
