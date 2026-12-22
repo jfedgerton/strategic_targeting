@@ -55,10 +55,27 @@ cat("stage 2:", nrow(M), "rows; outcomes", paste(names(table(M$y)), table(M$y), 
 ## ---- target side at onset (as bbar) and the shared state index
 TS <- unique(as.data.table(B$TS)[, .(dispnum, ccode)])
 stopifnot(all(unique(M$dispnum) %in% TS$dispnum))
+
+## ---- audit fixes (Dec 21, AUDIT_joint_model.md)
+## J-07: originator entry only for likely-tier candidates, as the pipeline's mnl_avail (s2_fit.R:9)
+cat("J-07: O events with likely != 1:", M[y == "orig" & likely != 1, .N], "| O-available rows with likely != 1:", M[avail_orig == 1 & likely != 1, .N], "\n")
+stopifnot(M[y == "orig" & likely != 1, .N] == 0L)
+M[likely != 1, avail_orig := 0L]
+## J-06: stage 2 restricted to disputes with a stage-1 decision; the lead's chosen target must be on the target side at onset
+chs <- Dx[chosen == 1L, .(disp, c2)]
+cat("J-06: stage-2 disputes", uniqueN(M$dispnum), "| without a stage-1 decision", length(setdiff(unique(M$dispnum), chs$disp)),
+    "| stage-1 disputes without stage-2 rows", length(setdiff(chs$disp, unique(M$dispnum))), "\n")
+miss_ts <- chs[!TS, on = .(disp = dispnum, c2 = ccode)]
+cat("J-06: chosen target not on the onset target side:", nrow(miss_ts), "of", nrow(chs), "\n"); if (nrow(miss_ts)) print(head(miss_ts, 20))
+stopifnot(nrow(miss_ts) == 0L)
+cot <- merge(Dx[chosen == 0L, .(disp, c2)], TS, by.x = c("disp", "c2"), by.y = c("dispnum", "ccode"))
+cat("J-06: onset co-targets scored as rejected stage-1 alternatives:", nrow(cot), "rows in", uniqueN(cot$disp), "disputes (reported, not changed)\n")
+M <- M[dispnum %in% chs$disp]
+cat("stage 2 after J-06/J-07:", nrow(M), "rows; outcomes", paste(names(table(M$y)), table(M$y), collapse = " "), "; disputes", uniqueN(M$dispnum), "\n")
 states <- sort(unique(c(Dx$c2, TS$ccode)))
 cat("states with a u:", length(states), "| ever chosen in stage 1:", uniqueN(Dx[chosen == 1, c2]), "| chosen >= 2:", sum(table(Dx[chosen == 1, c2]) >= 2), "\n")
 
 saveRDS(list(s1 = Dx[, c("ev_id", "disp", "init", "c2", "chosen", "type", "w", X1c), with = FALSE], X1c = X1c, roles = d6$roles, cref = cref, bref = b,
-             s2 = M[, c("dispnum", "ccode", "m", "y", "avail_A", "avail_B", "avail_orig", unique(unlist(dsn))), with = FALSE], dsn = dsn,
+             s2 = M[, unique(c("dispnum", "ccode", "m", "y", "avail_A", "avail_B", "avail_orig", "likely", unlist(dsn))), with = FALSE], dsn = dsn,
              TS = TS, states = states), file.path(OUTJ, "jd.rds"))
 cat("saved", file.path(OUTJ, "jd.rds"), "\n")

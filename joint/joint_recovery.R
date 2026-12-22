@@ -1,42 +1,68 @@
-## Joint model, recovery simulation (one replicate per call).
-## Usage: Rscript joint_recovery.R <scenario: lam_on | lam_off> <rep>
-## Truth: beta, alpha, gamma = the u = 0 / lam = 0 optimum on the real data (fidelity check);
-##        sigma_u = 0.43 and lam = (2.4, 2.6, 2.9) from the timing run (lam_on), or lam = 0 (lam_off).
-## Outcomes are simulated on the real covariates (stage-2 subsample rows, with the same offset), then the model is refit.
-## Output: .cache/joint/recovery/<scenario>_<rep>.rds (truth, posterior summary, diagnostics)
+## Joint model, recovery simulation (audit J-11), one replicate per call.
+## Usage (repo root): Rscript joint/joint_recovery.R <scenario> <rep>
+##   a      truth with dispute RE (sigma_v from the pilot) and the pilot's lambda; fitted WITH v
+##   b      same truth; fitted WITHOUT v (does the positive no-v sign appear?)
+##   c03    v correlated with ubar (rho = 0.3); fitted with independent v (bias in lambda levels vs v-free contrasts)
+##   c05    as c03 with rho = 0.5
+##   d      lambda = 0, with v; fitted with v (false detection)
+## Truth = posterior means of the cloud pilot with v (joint/pilot_truth.rds); lambda overridden in d.
+## Outcomes are simulated on the FULL stage-2 rows, then stay-out rows are subsampled at 5% with the log(1/0.05) offset, so the
+## offset is tested. Known limits (audit C): the stage-1 coalition flag and the stage-2 risk sets are held at their observed values.
+## Output: joint/out/recovery/<scenario>_<rep>.rds and .csv (truth, posterior mean, 95% interval, coverage, R-hat, ESS)
 suppressPackageStartupMessages({library(cmdstanr); library(data.table); library(posterior)})
-args <- commandArgs(trailingOnly = TRUE); SCN <- args[1]; REP <- as.integer(args[2]); stopifnot(SCN %in% c("lam_on", "lam_off"), is.finite(REP))
-OUTJ <- Sys.getenv("JOINT_DIR", "/root/claude-science-work/claude-042486f3/.cache/joint"); dir.create(file.path(OUTJ, "recovery"), showWarnings = FALSE)
-if (file.exists(file.path(OUTJ, "cmdstan_path.txt"))) set_cmdstan_path(readLines(file.path(OUTJ, "cmdstan_path.txt")))
-mod <- cmdstan_model(file.path(OUTJ, "joint_model.stan"), dir = OUTJ)
-P <- readRDS(file.path(OUTJ, "standata.rds")); sd_ <- P$sd
-set.seed(123 + 1000L * (SCN == "lam_off") + REP)
+a <- commandArgs(trailingOnly = TRUE); SCN <- a[1]; REP <- as.integer(a[2])
+stopifnot(SCN %in% c("a", "b", "c03", "c05", "d"), is.finite(REP))
+OUT <- "joint/out/recovery"; dir.create(OUT, showWarnings = FALSE, recursive = TRUE)
+mod <- cmdstan_model("joint/joint_model.stan", dir = "joint/out")
+P <- readRDS("joint/standata.rds"); J <- readRDS("joint/jd.rds"); TR <- readRDS("joint/pilot_truth.rds")
+set.seed(123 + 100L * match(SCN, c("a", "b", "c03", "c05", "d")) + REP)
+lam <- if (SCN == "d") c(0, 0, 0) else TR$lam
+rho <- c(a = 0, b = 0, c03 = 0.3, c05 = 0.5, d = 0)[[SCN]]
 
-## ---- truth
-o <- mod$optimize(data = modifyList(sd_, list(est_u = 0L, est_lam = 0L)), seed = 123, algorithm = "lbfgs", iter = 20000, tol_rel_grad = 1e-10, refresh = 0)
-e <- o$mle(); gv <- function(p) unname(e[grepl(paste0("^", p, "(\\[|$)"), names(e))])
-tr <- list(beta = gv("beta"), aA = gv("aA"), aB = gv("aB"), aO = gv("aO"), gA = gv("gA"), gB = gv("gB"), gO = gv("gO"),
-           sigma_u = 0.43, lam = if (SCN == "lam_on") c(2.4, 2.6, 2.9) else c(0, 0, 0))
-u <- rnorm(sd_$S, 0, tr$sigma_u)
+## ---- full stage-2 rows, standardized with the prep constants
+M <- copy(J$s2); dsn <- P$dsn
+Zf <- function(vs) sweep(sweep(as.matrix(M[, vs, with = FALSE]), 2, P$m2[vs]), 2, P$s2[vs], "/")
+disp <- sort(unique(M$dispnum)); sidx <- match(J$TS$ccode, P$states); stopifnot(!anyNA(sidx))
+TSW <- matrix(0, length(disp), length(P$states)); TSd <- J$TS[dispnum %in% disp]
+TSW[cbind(match(TSd$dispnum, disp), match(TSd$ccode, P$states))] <- 1; TSW <- TSW / rowSums(TSW); stopifnot(all(abs(rowSums(TSW) - 1) < 1e-12))
+dI <- match(M$dispnum, disp)
 
-## ---- simulate stage 1 (one choice per stratum) and stage 2 (one outcome per row)
-eta <- drop(sd_$X1 %*% tr$beta) + u[sd_$st1]; gch <- integer(sd_$G1)
-for (g in seq_len(sd_$G1)) { r <- sd_$g_start[g]:sd_$g_end[g]; p <- exp(eta[r] - max(eta[r])); gch[g] <- r[sample.int(length(r), 1, prob = p)] }
-ub <- drop(sd_$TSW %*% u)[sd_$d2]
-U <- cbind(0, tr$aA + sd_$off + drop(sd_$ZA %*% tr$gA) + tr$lam[1] * ub, tr$aB + sd_$off + drop(sd_$ZB %*% tr$gB) + tr$lam[2] * ub,
-           tr$aO + sd_$off + drop(sd_$ZO %*% tr$gO) + tr$lam[3] * ub)
-U[, 2][sd_$avA == 0] <- -Inf; U[, 3][sd_$avB == 0] <- -Inf; U[, 4][sd_$avO == 0] <- -Inf
-PR <- exp(U - apply(U, 1, max)); PR <- PR / rowSums(PR)
-y2 <- apply(PR, 1, function(p) sample.int(4, 1, prob = p)) - 1L
-stopifnot(all(sd_$avA[y2 == 1] == 1), all(sd_$avB[y2 == 2] == 1), all(sd_$avO[y2 == 3] == 1))
-sim <- modifyList(sd_, list(g_ch = gch, y2 = y2))
-cat(SCN, REP, "| simulated joins A/B/O:", sum(y2 == 1), sum(y2 == 2), sum(y2 == 3), "\n")
+## ---- truth draws: u (states), v (disputes; correlated with ubar in c03/c05)
+u <- rnorm(length(P$states), 0, TR$sigma_u); ub <- drop(TSW %*% u)
+zu <- (ub - mean(ub)) / sd(ub); v <- TR$sigma_v * (rho * zu + sqrt(1 - rho^2) * rnorm(length(disp)))
+
+## ---- stage 1: one simulated choice per decision
+s1 <- P$sd; eta <- drop(s1$X1 %*% TR$beta) + u[s1$st1]; gch <- integer(s1$G1)
+for (g in seq_len(s1$G1)) { r <- s1$g_start[g]:s1$g_end[g]; p <- exp(eta[r] - max(eta[r])); gch[g] <- r[sample.int(length(r), 1, prob = p)] }
+
+## ---- stage 2: simulate on every row (no offset: the full data), availability as built
+UA <- TR$aA + drop(Zf(dsn$A) %*% TR$gA) + lam[1] * ub[dI] + v[dI]
+UB <- TR$aB + drop(Zf(dsn$B) %*% TR$gB) + lam[2] * ub[dI] + v[dI]
+UO <- TR$aO + drop(Zf(dsn$O) %*% TR$gO) + lam[3] * ub[dI] + v[dI]
+EA <- ifelse(M$avail_A == 1, exp(UA), 0); EB <- ifelse(M$avail_B == 1, exp(UB), 0); EO <- ifelse(M$avail_orig == 1, exp(UO), 0)
+den <- 1 + EA + EB + EO; cu <- runif(nrow(M))
+y <- ifelse(cu < 1 / den, 0L, ifelse(cu < (1 + EA) / den, 1L, ifelse(cu < (1 + EA + EB) / den, 2L, 3L)))
+stopifnot(all(M$avail_A[y == 1] == 1), all(M$avail_B[y == 2] == 1), all(M$avail_orig[y == 3] == 1))
+cat(SCN, REP, "| simulated joins A/B/O:", sum(y == 1), sum(y == 2), sum(y == 3), "| observed: 102 153 62\n")
+
+## ---- subsample stay-out rows at the prep rate, build the Stan data
+keep <- y != 0L | runif(nrow(M)) < P$rate; Ms <- M[keep]; ys <- y[keep]
+dS <- sort(unique(Ms$dispnum)); TWs <- TSW[match(dS, disp), , drop = FALSE]
+Zs <- function(vs) sweep(sweep(as.matrix(Ms[, vs, with = FALSE]), 2, P$m2[vs]), 2, P$s2[vs], "/")
+sim <- modifyList(s1, list(g_ch = gch, N2 = nrow(Ms), ZA = unname(Zs(dsn$A)), ZB = unname(Zs(dsn$B)), ZO = unname(Zs(dsn$O)),
+                           avA = as.integer(Ms$avail_A), avB = as.integer(Ms$avail_B), avO = as.integer(Ms$avail_orig), y2 = ys,
+                           D = length(dS), d2 = match(Ms$dispnum, dS), TSW = TWs, off = log(1 / P$rate),
+                           est_u = 1L, est_lam = 1L, est_v = as.integer(SCN != "b"), use_s1 = 1L, use_s2 = 1L))
 
 ## ---- refit
 ft <- mod$sample(data = sim, seed = 123, chains = 4, parallel_chains = 4, iter_warmup = 1000, iter_sampling = 1000, refresh = 200,
-                 output_dir = file.path(OUTJ, "recovery"))
-truth <- c(setNames(tr$beta, paste0("beta[", seq_along(tr$beta), "]")), sigma_u = tr$sigma_u, setNames(tr$lam, paste0("lam[", 1:3, "]")))
-sm <- as.data.table(ft$summary(names(truth), mean, ~quantile(.x, c(0.025, 0.975)), rhat, ess_bulk))
+                 output_dir = OUT)
+truth <- c(sigma_u = TR$sigma_u, sigma_v = TR$sigma_v, `lam[1]` = lam[1], `lam[2]` = lam[2], `lam[3]` = lam[3],
+           lam_BA = lam[2] - lam[1], lam_OA = lam[3] - lam[1], setNames(TR$beta, paste0("beta[", seq_along(TR$beta), "]")))
+if (SCN == "b") truth <- truth[names(truth) != "sigma_v"]
+sm <- as.data.table(ft$summary(names(truth), mean, ~quantile(.x, c(0.025, 0.975)), "rhat", "ess_bulk"))
 setnames(sm, c("2.5%", "97.5%"), c("lo", "hi")); sm[, truth := truth[variable]][, covered := lo <= truth & truth <= hi][, bias := mean - truth]
-saveRDS(list(scenario = SCN, rep = REP, summary = sm, diag = ft$diagnostic_summary(), joins = table(y2)), file.path(OUTJ, "recovery", sprintf("%s_%02d.rds", SCN, REP)))
-print(sm[variable %in% c("sigma_u", "lam[1]", "lam[2]", "lam[3]")])
+sm[, `:=`(scenario = SCN, rep = REP)]
+fwrite(sm, file.path(OUT, sprintf("%s_%02d.csv", SCN, REP)))
+saveRDS(list(summary = sm, diag = ft$diagnostic_summary(), joins = table(ys), rho = rho), file.path(OUT, sprintf("%s_%02d.rds", SCN, REP)))
+print(sm[!grepl("^beta", variable)]); cat("beta coverage:", sm[grepl("^beta", variable), mean(covered)], "\n")

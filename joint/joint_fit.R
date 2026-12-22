@@ -8,7 +8,7 @@ WU <- if (length(a) >= 2) as.integer(a[2]) else 1000L; DR <- if (length(a) >= 3)
 stopifnot(file.exists("joint/standata.rds"), file.exists("joint/joint_model.stan"))
 OUT <- "joint/out"; dir.create(OUT, showWarnings = FALSE); STAMP <- format(Sys.time(), "%Y%m%d_%H%M")
 P <- readRDS("joint/standata.rds"); sdv <- modifyList(P$sd, list(est_u = 1L, est_lam = 1L, est_v = 1L))
-stopifnot(sdv$N1 == 59859L, sdv$G1 == 508L, sdv$N2 == 39380L)   # the data the cloud pilot used
+stopifnot(sdv$N1 == 59859L, sdv$G1 == 508L, sdv$N2 == 35283L)   # the data the cloud pilot used
 mod <- cmdstan_model("joint/joint_model.stan", dir = OUT)
 cat("chains", CH, "warmup", WU, "draws", DR, "| cmdstan", cmdstan_version(), "\n")
 t0 <- Sys.time()
