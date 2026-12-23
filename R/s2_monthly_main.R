@@ -78,7 +78,11 @@ say("monthly rows %d (dropped %d with an empty side capability sum); outcomes %s
 
 ## ---- 3. one fit (point or a bootstrap draw): stage 1 between targets, theta, monthly stage 2 ------------------------------------------
 REP <- { n <- table(D[chosen == 1L, c2]); names(n)[n >= 2] }
-DJ <- lapply(DSN, c, "bbar")
+## PI 2026-12-23: every stage-2 dispute is kept. A target side with no repeat target (no theta) gets bbar = 0 and bbar_none = 1, the
+## counterfactual design (R/lib/s2_cf.R) treats a non-repeat candidate the same way; before this the 38 such disputes (of 544) were dropped
+DJ <- lapply(DSN, c, "bbar", "bbar_none")
+mk_bbar <- function(TS, th) { z <- TS[, .(dispnum, b = th[as.character(ccode)])][, .(bbar = mean(b, na.rm = TRUE)), by = dispnum]
+  z[, bbar_none := as.integer(!is.finite(bbar))][bbar_none == 1L, bbar := 0]; stopifnot(all(unique(M$dispnum) %in% z$dispnum), !anyNA(z$bbar)); z }
 fit_all <- function(m = NULL, vc = FALSE, start_b = NULL) {
   Db <- copy(D); if (!is.null(m)) { Db[, w := w * m[as.character(disp)]]; Db <- Db[w > 0] }
   m1 <- s1_fit_nofe(Db, dump); b1 <- coef(m1); k1 <- names(b1) %in% s1_terms(dump)
@@ -86,13 +90,22 @@ fit_all <- function(m = NULL, vc = FALSE, start_b = NULL) {
   c1 <- rbind(s1_contrasts(b1[k1], V1, ROLES), s1_diff_contrasts(b1[k1], V1, ROLES))
   c1 <- c1[(axis == "M" & gap == -1) | (axis == "R" & gap == -1) | (axis == "MR" & gap == 1)]
   s1 <- s1_fit_fe(Db, dump, ref_order); bb <- coef(s1$m); be <- bb[grepl("^tfe", names(bb))]; names(be) <- sub("^tfe", "", names(be))
+  ## PI 2026-12-23 robustness, bootstrapped with the rest: (FE) the coalition - bilateral contrasts net of each target's overall attractiveness
+  ## (repeat-target FE fit; the choice set is the ever-chosen targets); (NFR) the no-FE fit on that same restricted sample, so the FE - NF gap
+  ## splits into a choice-set part (NF vs NFR) and an attractiveness part (NFR vs FE)
+  kf <- names(bb) %in% s1_terms(dump); Vf <- if (vc) s1_vc3w(s1$m, s1$dd)[kf, kf] else NULL
+  cf <- rbind(s1_contrasts(bb[kf], Vf, ROLES), s1_diff_contrasts(bb[kf], Vf, ROLES)); cf <- cf[(axis == "M" & gap == -1) | (axis == "R" & gap == -1) | (axis == "MR" & gap == 1)]
+  mr <- s1_fit_nofe(s1$dd, dump); br <- coef(mr); kr <- names(br) %in% s1_terms(dump); Vr <- if (vc) s1_vc3w(mr, s1$dd)[kr, kr] else NULL
+  cr <- rbind(s1_contrasts(br[kr], Vr, ROLES), s1_diff_contrasts(br[kr], Vr, ROLES)); cr <- cr[(axis == "M" & gap == -1) | (axis == "R" & gap == -1) | (axis == "MR" & gap == 1)]
   refb <- setdiff(intersect(ref_order, as.character(unique(Db[chosen == 1L, c2]))), names(be))[1]; be <- c(setNames(0, refb), be)
   b <- be[names(be) %in% REP & is.finite(be)]; b <- pmin(pmax(b - mean(b), -5), 5)
-  bbt <- B$TS[, .(dispnum, b = b[as.character(ccode)])][, .(bbar = mean(b, na.rm = TRUE)), by = dispnum][is.finite(bbar)]
+  bbt <- mk_bbar(B$TS, b)
   Mb <- merge(M, bbt, by = "dispnum"); wt <- if (is.null(m)) rep(1, nrow(Mb)) else unname(m[as.character(Mb$dispnum)])
   f2 <- fit_mnl(Mb, DJ, if (is.null(m)) "monthly_point" else "monthly_boot", vc = vc, w = wt, start_b = start_b)
-  q1 <- setNames(c1$est, paste("S1NF", c1$alt, c1$axis, c1$gap, sep = "."))
-  list(q = c(q1, f2$b[grepl(":", names(f2$b)) & !grepl("int@mean", names(f2$b))]), c1 = c1, f2 = f2, n_disp2 = uniqueN(Mb$dispnum), n_rows2 = nrow(Mb)) }
+  q1 <- c(setNames(c1$est, paste("S1NF", c1$alt, c1$axis, c1$gap, sep = ".")), setNames(cf$est, paste("S1FE", cf$alt, cf$axis, cf$gap, sep = ".")),
+          setNames(cr$est, paste("S1NFR", cr$alt, cr$axis, cr$gap, sep = ".")))
+  list(q = c(q1, f2$b[grepl(":", names(f2$b)) & !grepl("int@mean", names(f2$b))]), c1 = c1, cf = cf, cr = cr, f2 = f2, n_disp2 = uniqueN(Mb$dispnum), n_rows2 = nrow(Mb),
+       n_fe = c(rows = nrow(s1$dd), targets = uniqueN(s1$dd$c2))) }
 
 ## ---- 3b. two-way loop (PI 2026-12-23): stage 1 <-> anticipated joining to a fixed point -----------------------------------------------
 ## Round r: stage 1 (S1NF + LAz, LBz of round r - 1; none at the start of the point fit), theta (target FE on the same terms), monthly stage 2
@@ -118,11 +131,15 @@ tw_fit <- function(m = NULL, vc = FALSE, start = NULL, start_b = NULL) {
     c1 <- rbind(s1_contrasts(b1[k1], if (vc) V1[k1, k1] else NULL, ROLES), s1_diff_contrasts(b1[k1], if (vc) V1[k1, k1] else NULL, ROLES))
     c1 <- c1[(axis == "M" & gap == -1) | (axis == "R" & gap == -1) | (axis == "MR" & gap == 1)]
     s1 <- s1_fit_fe(Db, dump, ref_order, terms = c(s1_terms(dump), extra, dump$Z_cols)); bb <- coef(s1$m)
-    bfe <- if (length(extra)) bb[extra] else NULL; sfe <- if (length(extra)) sqrt(diag(vcov(s1$m)))[extra] else NULL   # PI 2026-12-23: LAz/LBz with repeat-target FE (reported, diagnostic)
+    kf <- names(bb) %in% s1_terms(dump); Vf3 <- if (vc) s1_vc3w(s1$m, s1$dd) else NULL; Vf <- if (vc) Vf3[kf, kf] else NULL
+    cf <- rbind(s1_contrasts(bb[kf], Vf, ROLES), s1_diff_contrasts(bb[kf], Vf, ROLES)); cf <- cf[(axis == "M" & gap == -1) | (axis == "R" & gap == -1) | (axis == "MR" & gap == 1)]
+    mr <- s1_fit_nofe(s1$dd, dump, extra); br <- coef(mr); kr <- names(br) %in% s1_terms(dump); Vr <- if (vc) s1_vc3w(mr, s1$dd)[kr, kr] else NULL
+    cr <- rbind(s1_contrasts(br[kr], Vr, ROLES), s1_diff_contrasts(br[kr], Vr, ROLES)); cr <- cr[(axis == "M" & gap == -1) | (axis == "R" & gap == -1) | (axis == "MR" & gap == 1)]
+    bfe <- if (length(extra)) bb[extra] else NULL; sfe <- if (length(extra) && vc) sqrt(diag(Vf3))[extra] else NULL   # three-way clustered   # PI 2026-12-23: LAz/LBz with repeat-target FE (reported, diagnostic)
     be <- bb[grepl("^tfe", names(bb))]; names(be) <- sub("^tfe", "", names(be))
     refb <- setdiff(intersect(ref_order, as.character(unique(Db[chosen == 1L, c2]))), names(be))[1]; be <- c(setNames(0, refb), be)
     th <- be[names(be) %in% REP & is.finite(be)]; th <- pmin(pmax(th - mean(th), -5), 5)
-    bbt <- B$TS[, .(dispnum, b = th[as.character(ccode)])][, .(bbar = mean(b, na.rm = TRUE)), by = dispnum][is.finite(bbar)]
+    bbt <- mk_bbar(B$TS, th)
     Mb <- merge(M, bbt, by = "dispnum"); wt <- if (is.null(m)) rep(1, nrow(Mb)) else unname(m[as.character(Mb$dispnum)])
     f2 <- fit_mnl(Mb, DJ, if (is.null(m)) "twoway_point" else "twoway_boot", vc = vc, w = wt, start_b = start_b)
     cur <- setNames(c1$est, paste(c1$alt, c1$axis, c1$gap, sep = "."))
@@ -131,13 +148,15 @@ tw_fit <- function(m = NULL, vc = FALSE, start = NULL, start_b = NULL) {
     LL <- cf_anticip(f2, GRID, th); prev <- cur; rounds <- r + 1L; start_b <- f2$b }
   ex <- if (length(extra)) c(b1[extra], if (vc) sqrt(diag(V1))[extra] else NULL) else NULL
   q <- c(setNames(c1$est, paste("TW:S1NF", c1$alt, c1$axis, c1$gap, sep = ".")), setNames(b1[extra], paste0("TW:S1.", extra)), if (length(bfe)) setNames(bfe, paste0("TW:S1FE.", extra)),
+         setNames(cf$est, paste("TW:S1FE", cf$alt, cf$axis, cf$gap, sep = ".")), setNames(cr$est, paste("TW:S1NFR", cr$alt, cr$axis, cr$gap, sep = ".")),
          setNames(f2$b[grepl(":", names(f2$b)) & !grepl("int@mean", names(f2$b))], paste0("TW:", names(f2$b)[grepl(":", names(f2$b)) & !grepl("int@mean", names(f2$b))])))
-  list(q = q, c1 = c1, f2 = f2, b1 = b1, V1 = V1, extra = extra, LL = LL, rounds = rounds, converged = conv, bfe = bfe, sfe = sfe) }
+  list(q = q, c1 = c1, f2 = f2, b1 = b1, V1 = V1, extra = extra, LL = LL, rounds = rounds, converged = conv, bfe = bfe, sfe = sfe, cf = cf, cr = cr) }
 
 ## ---- 4. point fit ------------------------------------------------------------------------------------------------------------------------
 P0 <- fit_all(vc = TRUE)
 se2 <- sqrt(diag(P0$f2$V)); nm2 <- names(P0$f2$b)
 PT <- rbind(P0$c1[, .(quantity = paste("S1NF", alt, axis, gap, sep = "."), est, se)],
+            P0$cf[, .(quantity = paste("S1FE", alt, axis, gap, sep = "."), est, se)], P0$cr[, .(quantity = paste("S1NFR", alt, axis, gap, sep = "."), est, se)],
             data.table(quantity = nm2, est = unname(P0$f2$b), se = unname(se2[nm2])))
 if (TWOWAY == 1L) {
   T0 <- tw_fit(vc = TRUE)
@@ -146,7 +165,8 @@ if (TWOWAY == 1L) {
   se2t <- sqrt(diag(T0$f2$V)); nmt <- names(T0$f2$b); se1t <- sqrt(diag(T0$V1))
   PT <- rbind(PT, T0$c1[, .(quantity = paste("TW:S1NF", alt, axis, gap, sep = "."), est, se)],
               data.table(quantity = paste0("TW:S1.", T0$extra), est = unname(T0$b1[T0$extra]), se = unname(se1t[T0$extra])),
-              data.table(quantity = paste0("TW:S1FE.", T0$extra), est = unname(T0$bfe), se = unname(T0$sfe)),   # model SEs (not clustered)
+              data.table(quantity = paste0("TW:S1FE.", T0$extra), est = unname(T0$bfe), se = unname(T0$sfe)),   # three-way clustered
+              T0$cf[, .(quantity = paste("TW:S1FE", alt, axis, gap, sep = "."), est, se)], T0$cr[, .(quantity = paste("TW:S1NFR", alt, axis, gap, sep = "."), est, se)],
               data.table(quantity = paste0("TW:", nmt), est = unname(T0$f2$b), se = unname(se2t[nmt])))
   say("two-way point: converged in %d rounds | coal-bil M %.2f R %.2f diagonal %.2f | LAz %.2f (%.2f) LBz %.2f (%.2f) | stage-2 bbar A %.2f B %.2f",
       T0$rounds, T0$c1[alt == "coal-bil" & axis == "M", est], T0$c1[alt == "coal-bil" & axis == "R", est], T0$c1[alt == "coal-bil" & axis == "MR", est],

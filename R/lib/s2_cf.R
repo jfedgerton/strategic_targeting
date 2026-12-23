@@ -87,11 +87,12 @@ cf_grid <- function(D, DT, I, W, vars, block = 40L) {
 
 ## onset joining under a stage-2 fit (fit_mnl object); G is read-only (no columns added), predictions in blocks of 1e6 rows
 cf_anticip <- function(f2, GR, theta) {
-  G <- GR$G; alts <- names(f2$design); thj <- theta[as.character(G$j)]; thj[is.na(thj)] <- 0; thj <- unname(thj)
+  G <- GR$G; alts <- names(f2$design); thj <- theta[as.character(G$j)]; nonej <- as.numeric(is.na(thj)); thj[is.na(thj)] <- 0; thj <- unname(thj)
   pAt <- numeric(nrow(G)); pB <- numeric(nrow(G))
   for (rr in split(seq_len(nrow(G)), ceiling(seq_len(nrow(G)) / 1e6))) {
     U <- sapply(alts, function(al) { vs <- f2$design[[al]]; bb <- f2$b[paste0(al, ":", vs)]
-      Xm <- as.matrix(G[rr, setdiff(vs, "bbar"), with = FALSE]); if ("bbar" %in% vs) Xm <- cbind(Xm, bbar = thj[rr]); Xm <- Xm[, vs, drop = FALSE]
+      Xm <- as.matrix(G[rr, setdiff(vs, c("bbar", "bbar_none")), with = FALSE]); if ("bbar" %in% vs) Xm <- cbind(Xm, bbar = thj[rr])
+      if ("bbar_none" %in% vs) Xm <- cbind(Xm, bbar_none = nonej[rr]); Xm <- Xm[, vs, drop = FALSE]   # a non-repeat candidate: bbar 0, bbar_none 1 (as the fit)
       f2$b[[paste0(al, ":(int@mean)")]] + drop(sweep(Xm, 2, f2$center[vs]) %*% bb) })
     if (!is.matrix(U)) U <- matrix(U, ncol = length(alts), dimnames = list(NULL, alts))
     AV <- cbind(A = G$avail_A[rr] == 1, B = G$avail_B[rr] == 1, O = G$avail_orig[rr] == 1 & G$likely[rr] == 1)[, alts, drop = FALSE]
