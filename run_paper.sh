@@ -46,11 +46,13 @@ GMAIN='Graw_count_book|igo+def+off+dca+pta|pr'   # the grid's copy of the main m
 MAIN_FRAME="${MAIN_FRAME:-lead1}"; [[ "$MAIN_FRAME" == lead1 || "$MAIN_FRAME" == event ]] || die "MAIN_FRAME must be lead1 or event"
 if [ "$MAIN_FRAME" = lead1 ]; then
   DUMPS=$O/dumps_lead1; mkdir -p $DUMPS
-  for W in $WINDOWS; do for SM in fmid mid; do
+  ## the lead1 dumps are built only when a step that reads stage-1 dumps runs (3-10): run_all.sh calls step 1 alone before the dumps exist
+  NEED_D=0; for s_ in $STEPS; do [ "$s_" -ge 3 ] && NEED_D=1; done
+  if [ $NEED_D = 1 ]; then for W in $WINDOWS; do for SM in fmid mid; do
     SRC=$O/dumps/long_init_bon$(wtag $W)_relyear_${SM}.rds; F=$DUMPS/long_init_bon$(wtag $W)_relyear_${SM}.rds; [ -s $SRC ] || die "missing stage-1 dump $SRC"
     S="$(h R/06_make_variants.R) $(h $SRC) lead1"; { [ -s $F ] && fresh $F "$S"; } && continue
     runR "lead1:|wrote|Error" R/06_make_variants.R $SRC $F --variant=lead1 || die "lead1 frame w$W $SM failed"; stamp $F "$S"
-  done; done
+  done; done; fi
 else DUMPS=$O/dumps; fi
 say "paper run | commit $(git rev-parse --short HEAD) | out $PP | main $MAIN_SPEC | cores $CORES | windows $WINDOWS | main window $WINDOW_MAIN | steps $STEPS | B $B_MAIN/$B_CELL | stage-1 frame $MAIN_FRAME ($DUMPS)"
 
