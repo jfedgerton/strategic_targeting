@@ -18,13 +18,15 @@
 ## Scope: A, B, C over every measure (all layer combinations, incl. the 236 grid measures); *_dispwt and *_dropcoal over the named measures only.
 ## Order in a fresh output folder: run_all.sh (TYPES=init; it runs run_paper.sh step 1 itself for the book and grid positions),
 ## then run_stage2.sh steps 1-2 (edges, builds for every window x sample), then this script.
-## Steps (each resumable): 1 variant dumps; 2 sweeps; 3 directional-consistency summary (R/consistency.R)
+## Steps (each resumable): 1 variant dumps; 2 sweeps; 3 directional-consistency summary (R/consistency.R);
+##   4 A_lead1_2way (PI 2026-12-23): the two-way anticipation loop (R/s2_monthly_main.R --twoway=1, point fits) on the lead1 frame for the two
+##     named measures x every window x {fmid, mid}; MV_TW_PAR cells at a time (default 4; ~6-8 GB each). Summary: $MV/summary/twoway_named.csv
 ## Mechanics check: OUT=output_test WINDOWS="0 1" MV_MAX_CELLS=2 MV_POS="positions_core_BOOKraw_ptadesta.rds,positions_core_Graw.rds" ./run_multiverse.sh
 ## Usage: OUT=output_v5 ./run_multiverse.sh        (optional: MV_STEPS="1 2 3", MV_MODELS="A A_lead1 B C A_dispwt B_dispwt C_dispwt A_dropcoal B_dropcoal C_dropcoal A_leadonly A_leadentry", MV_WINDOWS="0 1 2 3 4 5 6", MV_MAX_CELLS=0)
 set -euo pipefail
 cd "$(dirname "$0")"; source config.sh
 O="${OUT:-output_init}"; S2=$O/stage2; MV=$O/multiverse; mkdir -p $MV/{dumps,sweep,summary,logs}
-STEPS="${MV_STEPS:-1 2 3}"; MODELS="${MV_MODELS:-A A_lead1 B C A_dispwt B_dispwt C_dispwt A_dropcoal B_dropcoal C_dropcoal A_leadonly A_leadentry}"
+STEPS="${MV_STEPS:-1 2 3 4}"; MODELS="${MV_MODELS:-A A_lead1 B C A_dispwt B_dispwt C_dispwt A_dropcoal B_dropcoal C_dropcoal A_leadonly A_leadentry}"
 ## PI 2026-12-19: the full sweep over every layer combination is A, B and C; the robustness frames (*_dispwt, *_dropcoal) run on the named
 ## measures only (the main book measure and its IGO-hyperedge counterpart), every window x sample
 NAMED="${MAIN_SPEC};Graw_hyper_book|igo+def+off+dca+pta|pr"; MVW="${MV_WINDOWS:-$WINDOWS}"; MAXC="${MV_MAX_CELLS:-0}"
@@ -99,5 +101,31 @@ if has 3; then
   runR "CONSISTENCY_DONE|consistent|INCOMPLETE|Error" R/consistency.R --status=$ST --sweep_root=$MV/sweep --directions=docs/consistency_directions.md --main_spec="$MAIN_SPEC" \
     --hyper_spec='Graw_hyper_book|igo+def+off+dca+pta|pr' --out=$MV/summary || die "consistency summary failed"
   say "3 consistency summary done"
+fi
+## ---- 4. A_lead1_2way: two-way anticipation loop, named measures (PI 2026-12-23) ----
+if has 4; then
+  [ -s $O/layers_dy.rds ] || die "step 4: missing $O/layers_dy.rds (run_all.sh)"
+  TWD=$MV/twoway; mkdir -p $TWD; PAR="${MV_TW_PAR:-4}"; TWFAIL=""
+  tw_cell() { local W=$1 SM=$2 SP=$3 TAG=$4; local DP; DP=$(model_dump A_lead1 $W $SM); local BD=$S2/builds/w${W}_${SM} OD=$TWD/${TAG}_w${W}_${SM}
+    local B0=${SP%%|*}; local PF; if [[ $B0 == G* ]]; then PF=$POSD/positions_core_${B0%%_*}.rds; else PF=$POSD/positions_core_${B0}.rds; fi
+    [ -s $DP ] || { echo "missing dump $DP (step 1, A_lead1)" > $OD.err; return 1; }; [ -s $BD/s2_meta.rds ] || { echo "missing build $BD" > $OD.err; return 1; }
+    [ -s $PF ] || { echo "missing positions $PF" > $OD.err; return 1; }
+    local S="$(h R/s2_monthly_main.R) $(h R/lib/s2_cf.R) $(h R/lib/s2.R) $(h R/lib/s2_fit.R) $(h R/lib/s2_cell.R) $(h $DP) $(h $PF) $(h $O/layers_dy.rds) $(for f in $BD/*.rds; do h $f; done) $SP"
+    if [ -s $OD/monthly_main_point.csv ] && fresh $OD/monthly_main_point.csv "$S"; then return 0; fi
+    mkdir -p $OD; Rscript R/s2_monthly_main.R --build=$BD --dump=$DP --positions=$PF --spec="$SP" --edges_dir=$S2/edges --out=$OD --B=0 --cores=1 \
+      --twoway=1 --layers=$O/layers_dy.rds > $OD/run.log 2>&1 || { tail -5 $OD/run.log > $OD.err; return 1; }
+    stamp $OD/monthly_main_point.csv "$S"; rm -f $OD.err; }
+  for W in $MVW; do for SM in fmid mid; do for SP in "$MAIN_SPEC" 'Graw_hyper_book|igo+def+off+dca+pta|pr'; do
+    TAG=main; [[ $SP == G* ]] && TAG=hyper
+    while [ "$(jobs -rp | wc -l | tr -d ' ')" -ge "$PAR" ]; do sleep 5; done
+    ( tw_cell $W $SM "$SP" $TAG ) &
+  done; done; done; wait
+  for f in $TWD/*.err; do [ -e "$f" ] && { say "WARNING: two-way cell $(basename $f .err) failed: $(tail -1 $f)"; TWFAIL="$TWFAIL $(basename $f .err)"; }; done
+  runR "TWOWAY_SUMMARY|Error" -e 'library(data.table); d <- commandArgs(TRUE)[1]; fs <- Sys.glob(file.path(d, "*_w*_*", "monthly_main_point.csv"))
+    X <- rbindlist(lapply(fs, function(f) { m <- regmatches(basename(dirname(f)), regexec("^(main|hyper)_w([0-9])_(fmid|mid)$", basename(dirname(f))))[[1]]
+      cbind(fread(f)[grepl("^TW:S1|^S1NF.coal-bil|^TW:[ABO]:(bbar|mean_tie)", quantity)], measure = m[2], window = as.integer(m[3]), sample = m[4]) }))
+    fwrite(X, file.path(d, "..", "summary", "twoway_named.csv")); cat("TWOWAY_SUMMARY", length(fs), "cells\n")' $TWD || die "two-way summary failed"
+  [ -n "$TWFAIL" ] && GAPS="$GAPS twoway:$TWFAIL"
+  say "4 A_lead1_2way done ($TWD; summary $MV/summary/twoway_named.csv)"
 fi
 [ -z "$GAPS" ] && say "MULTIVERSE_DONE" || { say "MULTIVERSE_DONE_WITH_GAPS:$GAPS (rerun the same command to retry)"; exit 3; }

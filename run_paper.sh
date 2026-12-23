@@ -191,17 +191,21 @@ if has 9; then
 fi
 ## ---- 10. MAIN two-stage model (PI 2026-12-21): lead1 stage 1 (between targets) + theta + MONTHLY stage 2 with live sides, dispute Bayesian
 ## bootstrap (B_MAIN draws) of both stages; fmid = main text, mid = appendix. Needs MAIN_FRAME=lead1 (R/s2_monthly_main.R checks the frame).
+## PI 2026-12-23: TWOWAY=1 (default) adds the two-way anticipation loop (TW:* quantities; R/lib/s2_cf.R), iterated in the point fit and in every
+## bootstrap draw; the one-way quantities are kept beside it. Needs $O/layers_dy.rds (run_all.sh) and peacesciencer.
+TWOWAY="${TWOWAY:-1}"; [[ "$TWOWAY" == 0 || "$TWOWAY" == 1 ]] || die "TWOWAY must be 0 or 1"
 if has 10; then
+  [ "$TWOWAY" = 0 ] || [ -s $O/layers_dy.rds ] || die "step 10 (two-way): missing $O/layers_dy.rds (run_all.sh)"
   [ "$MAIN_FRAME" = lead1 ] || die "step 10 needs MAIN_FRAME=lead1"
   for SM in fmid mid; do
     BDM=$PP/builds/w${WINDOW_MAIN}_${SM}; DPM=$DUMPS/long_init_bon$(wtag $WINDOW_MAIN)_relyear_${SM}.rds; OM=$PP/monthly_main/$SM
     [ -s $BDM/s2_meta.rds ] && [ -s $DPM ] || die "step 10: missing build $BDM or dump $DPM"
-    MMS="$(h R/s2_monthly_main.R) $(h R/lib/s2.R) $(h R/lib/s2_fit.R) $(h R/lib/s2_cell.R) $(h R/lib/sry.R) $(for f in $BDM/*.rds; do h $f; done) $(for f in $S2/edges/edges_book_raw.rds $S2/edges/edges_book_c12.rds; do [ -s $f ] && h $f; done) $(h $DPM) $(h $MAINF) B$B_MAIN"   # G-035: every build file and the BOOK edge files
+    MMS="$(h R/s2_monthly_main.R) $(h R/lib/s2.R) $(h R/lib/s2_fit.R) $(h R/lib/s2_cell.R) $(h R/lib/sry.R) $(for f in $BDM/*.rds; do h $f; done) $(for f in $S2/edges/edges_book_raw.rds $S2/edges/edges_book_c12.rds; do [ -s $f ] && h $f; done) $(h $DPM) $(h $MAINF) B$B_MAIN TW$TWOWAY $([ "$TWOWAY" = 1 ] && echo "$(h R/lib/s2_cf.R) $(h $O/layers_dy.rds)")"   # G-035: every build file and the BOOK edge files; two-way inputs
     if [ -s $OM/monthly_main_table.csv ] && fresh $OM/monthly_main_table.csv "$MMS"; then say "monthly main $SM up to date (skipped)"; continue; fi
-    runR "point:|monthly rows|bootstrap:|MONTHLY_MAIN_DONE|Error" R/s2_monthly_main.R --build=$BDM --dump=$DPM --positions=$MAINF --spec="$MAIN_SPEC" \
-      --edges_dir=$S2/edges --out=$OM --B=$B_MAIN --cores=$CORES || die "monthly main $SM failed"
+    runR "point:|monthly rows|monthly ties|bootstrap:|two-way|MONTHLY_MAIN_DONE|Error" R/s2_monthly_main.R --build=$BDM --dump=$DPM --positions=$MAINF --spec="$MAIN_SPEC" \
+      --edges_dir=$S2/edges --out=$OM --B=$B_MAIN --cores=$CORES --twoway=$TWOWAY --layers=$O/layers_dy.rds || die "monthly main $SM failed"
     stamp $OM/monthly_main_table.csv "$MMS"
   done
-  say "10 main two-stage model (monthly stage 2) done ($PP/monthly_main)"
+  say "10 main two-stage model (monthly stage 2, two-way $TWOWAY) done ($PP/monthly_main)"
 fi
 [ -z "$GAPS" ] && say "PAPER_DONE" || { say "PAPER_DONE_WITH_GAPS:$GAPS (rerun the same command to retry ERROR cells)"; exit 3; }

@@ -11,15 +11,27 @@
 ##            that refits stage 1 (S1NF and the target FE), rebuilds bbar and refits stage 2 in every draw. Percentile 95% intervals and
 ##            bootstrap two-sided p (2 x min share on either side of 0); marks *** .001, ** .01, * .05, dagger .1.
 ## The monthly ties come from the build's main edges, so --spec must be the build's main measure (checked against the build meta).
+##   Two-way (PI 2026-12-23, --twoway=1): stage 1 also carries anticipated recruitment (LAz) and defence (LBz) of every candidate target, from the
+##            monthly stage 2's onset joining probabilities on the counterfactual onset design (R/lib/s2_cf.R, checked exactly against the build);
+##            stage 2 carries the target's theta (bbar) from stage 1; iterated to a fixed point (coalition - bilateral contrasts move < 0.01,
+##            at most 10 rounds), in the point fit and inside every bootstrap draw (warm start from the point solution). Two-way quantities are
+##            named TW:*; one-way quantities are unchanged. Draws whose loop does not converge are excluded from the TW:* summaries and counted.
+##   Measures: the monthly ties are recomputed from --spec's own edges (s2_ties, as the build); for the build's own measure they must equal the
+##            build's ties exactly (checked), so any measure with the build's state-year coverage can be run (e.g. the IGO-hyperedge measure).
 ## Usage: Rscript R/s2_monthly_main.R --build=DIR --dump=FILE --positions=FILE --spec=ID --edges_dir=DIR --out=DIR [--B=2000] [--cores=8] [--block=50]
+##        [--twoway=1 --layers=<OUT>/layers_dy.rds]   (--B=0: point fit only)
 suppressPackageStartupMessages({ library(data.table); library(parallel); library(survival) })
 this_file <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[1]); RD <- dirname(normalizePath(this_file))
 for (f in c("s2.R", "s2_fit.R", "sry.R", "s2_cell.R")) source(file.path(RD, "lib", f))
+setwd(dirname(RD))   # repo root: s2_spec_edges sources R/lib/grid.R by a relative path for grid measures
 args <- commandArgs(trailingOnly = TRUE)
 opt <- function(name, default = NULL) { a <- grep(paste0("^--", name, "="), args, value = TRUE); if (length(a)) sub(paste0("^--", name, "="), "", a) else default }
 BUILD <- opt("build"); DUMPF <- opt("dump"); POSF <- opt("positions"); SPEC <- opt("spec"); EDIR <- opt("edges_dir"); OUT <- opt("out")
 NB <- as.integer(opt("B", "2000")); CORES <- as.integer(opt("cores", "8")); BLOCK <- as.integer(opt("block", "50"))
-stopifnot(!is.null(BUILD), !is.null(DUMPF), !is.null(POSF), !is.null(SPEC), !is.null(EDIR), !is.null(OUT), NB >= 1L, BLOCK >= 1L)
+TWOWAY <- as.integer(opt("twoway", "0")); LAYF <- opt("layers"); TW_TOL <- 0.01; TW_MAX <- 10L
+UNITW <- as.integer(opt("unit_weights_test", "0"))   # TEST ONLY (plan test 3): every bootstrap weight 1, so each draw must equal the point fit
+stopifnot(!is.null(BUILD), !is.null(DUMPF), !is.null(POSF), !is.null(SPEC), !is.null(EDIR), !is.null(OUT), NB >= 0L, BLOCK >= 1L, TWOWAY %in% 0:1)
+if (TWOWAY == 1L) { stopifnot(!is.null(LAYF), file.exists(LAYF)); source(file.path(RD, "lib", "s2_cf.R")) }
 dir.create(OUT, showWarnings = FALSE, recursive = TRUE); t0 <- Sys.time()
 say <- function(...) { s <- sprintf("[%s] %s", format(Sys.time(), "%H:%M:%S"), sprintf(...)); cat(s, "\n"); cat(s, "\n", file = file.path(OUT, "monthly_main.log"), append = TRUE) }
 
@@ -27,14 +39,21 @@ say <- function(...) { s <- sprintf("[%s] %s", format(Sys.time(), "%H:%M:%S"), s
 B <- s2_base(BUILD); W_REF <- B$window; dump <- readRDS(DUMPF); ROLES <- dump$roles
 stopifnot(identical(ROLES, c("bil", "coal")), identical(dump$variant, "lead1"))   # the main frame (06_make_variants.R --variant=lead1)
 pz <- readRDS(POSF); key <- as.data.table(pz$key); stopifnot(SPEC %in% colnames(pz$R)); R <- pz$R[, SPEC]
-mp <- B$meta; if (!is.null(mp$positions) && !is.null(mp$poscol)) stopifnot(basename(mp$positions) == basename(POSF), identical(mp$poscol, SPEC))   # monthly ties = this measure's edges
-X <- s2_prepare(B, key, R, s2_spec_edges("core", SPEC, EDIR)); D <- s1_prepare(dump, key, R)
+mp <- B$meta; SAME_M <- !is.null(mp$poscol) && identical(mp$poscol, SPEC)   # the build's own measure: recomputed monthly ties must equal the build's
+E <- s2_spec_edges("core", SPEC, EDIR); X <- s2_prepare(B, key, R, E); D <- s1_prepare(dump, key, R)
 ref_order <- names(sort(table(D[chosen == 1L, c2]), decreasing = TRUE))
 say("build %s (W %d) | main frame %s: %d decisions, %d coalition | spec %s", BUILD, W_REF, basename(DUMPF), D[chosen == 1L, .N], D[chosen == 1L & type == 1L, .N], SPEC)
 
 ## ---- 2. monthly stage-2 rows with live sides (as scripts/rebuild_main.R Part B, checked against it on output_test5) ----------------------
 ROS <- as.data.table(readRDS(file.path(BUILD, "s2_rosters_carry.rds"))); DT <- as.data.table(readRDS(file.path(BUILD, "s2_disputes.rds")))
 MON <- as.data.table(readRDS(file.path(BUILD, sprintf("s2_monthly_w%d.rds", W_REF)))); PV <- as.data.table(B$SI$PV)[, .(ccode, year, cs = exp(M))]
+## monthly ties of --spec (PI 2026-12-23): s2_ties on the monthly rows, tie year = year of the month - 1, live rosters, the spec's edges (as the build)
+MT <- merge(MON[, .(dispnum, ccode, m)], DT[, .(dispnum, onset_lo)], by = "dispnum")[, year_tie := s2_mk_year(onset_lo + m) - 1L]
+TMs <- s2_ties(MT[, .(dispnum, ccode, m, year_tie)], ROS, E, B$cover)
+MON <- merge(MON, TMs[, .(dispnum, ccode, m, ts_A = tie_sum_A, ts_B = tie_sum_B, nocov_s = tie_nocov)], by = c("dispnum", "ccode", "m"))
+if (SAME_M) { q <- MON[tie_nocov == 0]; stopifnot(all(MON$nocov_s == (MON$tie_nocov != 0)), max(abs(q$tie_sum_A - q$ts_A)) < 1e-9, max(abs(q$tie_sum_B - q$ts_B)) < 1e-9)
+  say("monthly ties recomputed from the spec's edges equal the build's (build's own measure)") } else say("monthly ties recomputed from the edges of %s (not the build's measure)", SPEC)
+MON[, `:=`(tie_sum_A = ts_A, tie_sum_B = ts_B, tie_nocov = as.integer(nocov_s))][, c("ts_A", "ts_B", "nocov_s") := NULL]
 RM <- merge(ROS[, .(dispnum, m, ccode, side_rel)], DT[, .(dispnum, onset_lo)], by = "dispnum"); RM[, year := s2_mk_year(onset_lo + m) - 1L]
 RM <- merge(RM, PV, by = c("ccode", "year"), all.x = TRUE)
 SA <- dcast(RM[, .(n = .N, S = sum(cs, na.rm = TRUE)), by = .(dispnum, m, side_rel)], dispnum + m ~ side_rel, value.var = c("n", "S"), fill = 0)
@@ -74,11 +93,58 @@ fit_all <- function(m = NULL, vc = FALSE, start_b = NULL) {
   q1 <- setNames(c1$est, paste("S1NF", c1$alt, c1$axis, c1$gap, sep = "."))
   list(q = c(q1, f2$b[grepl(":", names(f2$b)) & !grepl("int@mean", names(f2$b))]), c1 = c1, f2 = f2, n_disp2 = uniqueN(Mb$dispnum), n_rows2 = nrow(Mb)) }
 
+## ---- 3b. two-way loop (PI 2026-12-23): stage 1 <-> anticipated joining to a fixed point -----------------------------------------------
+## Round r: stage 1 (S1NF + LAz, LBz of round r - 1; none at the start of the point fit), theta (target FE on the same terms), monthly stage 2
+## with bbar, then LA / LB of every candidate target from the stage-2 fit (cf_anticip). Converged when the coalition - bilateral contrasts move
+## < TW_TOL between consecutive rounds; the reported fit is the last round's. start = an LA / LB table (warm start: bootstrap draws).
+if (TWOWAY == 1L) {
+  LAY <- readRDS(LAYF); CFI <- cf_inputs(B, key, R, E, LAY); rm(LAY)
+  DTs <- as.data.table(readRDS(file.path(BUILD, "s2_disputes.rds")))
+  GRID <- cf_grid(D, DTs, CFI, W_REF, unique(unlist(DSN))); rm(CFI); invisible(gc())
+  say("two-way: counterfactual onset grid %s rows over %d candidate targets of %d decisions (%d rows dropped for a missing term; %d candidates without a t - 1 capability share get LA = LB = 0)",
+      format(nrow(GRID$G), big.mark = ","), uniqueN(GRID$G$id), uniqueN(GRID$G$ev_id), GRID$n_na, GRID$n_nocap) }
+tw_fit <- function(m = NULL, vc = FALSE, start = NULL, start_b = NULL) {
+  Db <- copy(D); if (!is.null(m)) { Db[, w := w * m[as.character(disp)]]; Db <- Db[w > 0] }
+  LL <- start; prev <- NULL; rounds <- 0L; conv <- FALSE
+  for (r in 0:TW_MAX) {
+    extra <- character(0)
+    if (!is.null(LL)) { rmc <- intersect(c("LA", "LB", "LAz", "LBz"), names(Db)); if (length(rmc)) Db[, (rmc) := NULL]; Db[LL, on = .(ev_id, c2 = j), `:=`(LA = i.LA, LB = i.LB)]
+      Db[is.na(LA), LA := 0]; Db[is.na(LB), LB := 0]; stopifnot(sd(Db$LA) > 0, sd(Db$LB) > 0)
+      Db[, `:=`(LAz = (LA - mean(LA)) / sd(LA), LBz = (LB - mean(LB)) / sd(LB))]; extra <- c("LAz", "LBz") }
+    m1 <- s1_fit_nofe(Db, dump, extra); b1 <- coef(m1); k1 <- names(b1) %in% s1_terms(dump)
+    V1 <- if (vc) s1_vc3w(m1, Db) else NULL
+    c1 <- rbind(s1_contrasts(b1[k1], if (vc) V1[k1, k1] else NULL, ROLES), s1_diff_contrasts(b1[k1], if (vc) V1[k1, k1] else NULL, ROLES))
+    c1 <- c1[(axis == "M" & gap == -1) | (axis == "R" & gap == -1) | (axis == "MR" & gap == 1)]
+    s1 <- s1_fit_fe(Db, dump, ref_order, terms = c(s1_terms(dump), extra, dump$Z_cols)); bb <- coef(s1$m); be <- bb[grepl("^tfe", names(bb))]; names(be) <- sub("^tfe", "", names(be))
+    refb <- setdiff(intersect(ref_order, as.character(unique(Db[chosen == 1L, c2]))), names(be))[1]; be <- c(setNames(0, refb), be)
+    th <- be[names(be) %in% REP & is.finite(be)]; th <- pmin(pmax(th - mean(th), -5), 5)
+    bbt <- B$TS[, .(dispnum, b = th[as.character(ccode)])][, .(bbar = mean(b, na.rm = TRUE)), by = dispnum][is.finite(bbar)]
+    Mb <- merge(M, bbt, by = "dispnum"); wt <- if (is.null(m)) rep(1, nrow(Mb)) else unname(m[as.character(Mb$dispnum)])
+    f2 <- fit_mnl(Mb, DJ, if (is.null(m)) "twoway_point" else "twoway_boot", vc = vc, w = wt, start_b = start_b)
+    cur <- setNames(c1$est, paste(c1$alt, c1$axis, c1$gap, sep = "."))
+    if (!is.null(prev) && max(abs(cur - prev)) < TW_TOL) { conv <- TRUE; break }
+    if (r == TW_MAX) break
+    LL <- cf_anticip(f2, GRID, th); prev <- cur; rounds <- r + 1L; start_b <- f2$b }
+  ex <- if (length(extra)) c(b1[extra], if (vc) sqrt(diag(V1))[extra] else NULL) else NULL
+  q <- c(setNames(c1$est, paste("TW:S1NF", c1$alt, c1$axis, c1$gap, sep = ".")), setNames(b1[extra], paste0("TW:S1.", extra)),
+         setNames(f2$b[grepl(":", names(f2$b)) & !grepl("int@mean", names(f2$b))], paste0("TW:", names(f2$b)[grepl(":", names(f2$b)) & !grepl("int@mean", names(f2$b))])))
+  list(q = q, c1 = c1, f2 = f2, b1 = b1, V1 = V1, extra = extra, LL = LL, rounds = rounds, converged = conv) }
+
 ## ---- 4. point fit ------------------------------------------------------------------------------------------------------------------------
 P0 <- fit_all(vc = TRUE)
 se2 <- sqrt(diag(P0$f2$V)); nm2 <- names(P0$f2$b)
 PT <- rbind(P0$c1[, .(quantity = paste("S1NF", alt, axis, gap, sep = "."), est, se)],
             data.table(quantity = nm2, est = unname(P0$f2$b), se = unname(se2[nm2])))
+if (TWOWAY == 1L) {
+  T0 <- tw_fit(vc = TRUE); if (!T0$converged) stop(sprintf("two-way point fit did not converge in %d rounds", TW_MAX))
+  se2t <- sqrt(diag(T0$f2$V)); nmt <- names(T0$f2$b); se1t <- sqrt(diag(T0$V1))
+  PT <- rbind(PT, T0$c1[, .(quantity = paste("TW:S1NF", alt, axis, gap, sep = "."), est, se)],
+              data.table(quantity = paste0("TW:S1.", T0$extra), est = unname(T0$b1[T0$extra]), se = unname(se1t[T0$extra])),
+              data.table(quantity = paste0("TW:", nmt), est = unname(T0$f2$b), se = unname(se2t[nmt])))
+  say("two-way point: converged in %d rounds | coal-bil M %.2f R %.2f diagonal %.2f | LAz %.2f (%.2f) LBz %.2f (%.2f) | stage-2 bbar A %.2f B %.2f",
+      T0$rounds, T0$c1[alt == "coal-bil" & axis == "M", est], T0$c1[alt == "coal-bil" & axis == "R", est], T0$c1[alt == "coal-bil" & axis == "MR", est],
+      T0$b1[["LAz"]], se1t[["LAz"]], T0$b1[["LBz"]], se1t[["LBz"]], T0$f2$b[["A:bbar"]], T0$f2$b[["B:bbar"]])
+  saveRDS(list(LL = T0$LL, rounds = T0$rounds), file.path(OUT, "twoway_point_anticipation.rds")) }
 PT[, z := est / se]
 fwrite(PT, file.path(OUT, "monthly_main_point.csv"))
 say("point: stage 1 coal-bil M %.2f R %.2f diagonal %.2f | stage 2 on %d disputes, %d rows | join target: tie to target %.2f, tie to attacker %.2f, bbar %.2f",
@@ -86,26 +152,36 @@ say("point: stage 1 coal-bil M %.2f R %.2f diagonal %.2f | stage 2 on %d dispute
     PT[quantity == "B:mean_tie_B", est], PT[quantity == "B:mean_tie_A", est], PT[quantity == "B:bbar", est])
 
 ## ---- 5. dispute Bayesian bootstrap (resumable in blocks; draws identical across reruns: boot_weights seed 123) ------------------------
+if (NB == 0L) { say("MONTHLY_MAIN_DONE %s (point fit only, --B=0; %.1f min)", OUT, as.numeric(difftime(Sys.time(), t0, units = "mins"))); quit(save = "no") }
 disp_all <- sort(unique(c(as.integer(D$disp), M$dispnum))); WTS <- boot_weights(disp_all, NB)
+if (UNITW == 1L) { WTS <- lapply(WTS, function(m) { m[] <- 1; m }); say("TEST: unit bootstrap weights (--unit_weights_test=1); not for results") }
 ## G-035: the signature covers every build file the model reads (rosters, disputes, monthly rows, surface inputs, classification, one-shot rows),
 ## the spec's edge file, the dump, the positions and the code
-EF <- if (startsWith(SPEC, "BOOKraw_")) file.path(EDIR, "edges_book_raw.rds") else if (startsWith(SPEC, "BOOKc12_")) file.path(EDIR, "edges_book_c12.rds") else
-  stop("step 10 is defined for the BOOK main measures; no edge file rule for ", SPEC)
-stopifnot(file.exists(EF))
-SIG <- paste(c(SPEC, NB, tools::md5sum(c(DUMPF, POSF, EF, unname(s2_build_files(BUILD, "build")), normalizePath(this_file),
-                                           file.path(RD, "lib", c("s2.R", "s2_fit.R", "s2_cell.R", "sry.R"))))), collapse = ",")
-DRF <- file.path(OUT, "monthly_main_draws.rds"); QN <- names(P0$q)
+EF <- s2_edge_file(SPEC, EDIR)
+SIG <- paste(c(SPEC, NB, TWOWAY, UNITW, tools::md5sum(c(DUMPF, POSF, EF, unname(s2_build_files(BUILD, "build")), normalizePath(this_file),
+                                           file.path(RD, "lib", c("s2.R", "s2_fit.R", "s2_cell.R", "sry.R", if (TWOWAY == 1L) "s2_cf.R")), if (TWOWAY == 1L) LAYF))), collapse = ",")
+DRF <- file.path(OUT, "monthly_main_draws.rds"); QN <- c(names(P0$q), if (TWOWAY == 1L) c(names(T0$q), "TW:rounds", "TW:converged"))
 DR <- if (file.exists(DRF)) { z <- readRDS(DRF); if (identical(z$sig, SIG)) z$M else { say("inputs changed: draws restarted"); NULL } } else NULL
 if (is.null(DR)) DR <- matrix(NA_real_, NB, length(QN), dimnames = list(NULL, QN))
 todo <- which(rowSums(!is.na(DR)) == 0)   # draws not yet run (a failed draw stays all-NA and is retried on a rerun)
 if (length(todo)) for (st in seq(1, length(todo), by = BLOCK)) {   # G-034: a finished run resumes without building an empty sequence
   ii <- todo[st:min(st + BLOCK - 1L, length(todo))]
-  L <- mclapply(ii, function(i) tryCatch({ q <- fit_all(WTS[[i]], start_b = P0$f2$b)$q; q[QN] }, error = function(e) rep(NA_real_, length(QN))), mc.cores = CORES, mc.preschedule = FALSE)
+  L <- mclapply(ii, function(i) tryCatch({ q <- fit_all(WTS[[i]], start_b = P0$f2$b)$q
+    if (TWOWAY == 1L) { tq <- tryCatch({ T <- tw_fit(WTS[[i]], start = T0$LL, start_b = T0$f2$b)
+        c(if (T$converged) T$q else setNames(rep(NA_real_, length(T0$q)), names(T0$q)), "TW:rounds" = T$rounds, "TW:converged" = as.numeric(T$converged)) },
+        error = function(e) c(setNames(rep(NA_real_, length(T0$q)), names(T0$q)), "TW:rounds" = NA_real_, "TW:converged" = 0))
+      q <- c(q, tq) }
+    q[QN] }, error = function(e) rep(NA_real_, length(QN))), mc.cores = CORES, mc.preschedule = FALSE)
   for (j in seq_along(ii)) DR[ii[j], ] <- L[[j]]
   saveRDS(list(M = DR, sig = SIG), paste0(DRF, ".tmp")); stopifnot(file.rename(paste0(DRF, ".tmp"), DRF))
   say("bootstrap: %d of %d draws done (%d failed so far)", sum(rowSums(!is.na(DR)) > 0), NB, sum(rowSums(!is.na(DR)) == 0 & seq_len(NB) %in% todo[seq_len(st + length(ii) - 1L)])) }
-ok <- rowSums(is.na(DR[, !grepl("^O:", QN), drop = FALSE])) == 0
-say("bootstrap: %d of %d draws usable", sum(ok), NB); if (sum(ok) < 0.9 * NB) stop(sprintf("only %d of %d bootstrap draws usable", sum(ok), NB))
+one <- !grepl("^TW:", QN); ok <- rowSums(is.na(DR[, one & !grepl("^O:", QN), drop = FALSE])) == 0
+say("bootstrap: %d of %d draws usable (one-way)", sum(ok), NB); if (sum(ok) < 0.9 * NB) stop(sprintf("only %d of %d bootstrap draws usable", sum(ok), NB))
+okT <- rep(TRUE, NB)
+if (TWOWAY == 1L) { okT <- ok & DR[, "TW:converged"] %in% 1 & rowSums(is.na(DR[, grepl("^TW:", QN) & !grepl("^TW:O:", QN), drop = FALSE])) == 0
+  fwrite(data.table(draw = seq_len(NB), rounds = DR[, "TW:rounds"], converged = DR[, "TW:converged"], usable = okT), file.path(OUT, "twoway_convergence.csv"))
+  say("two-way bootstrap: %d of %d draws converged and usable; rounds median %.0f (max %.0f)", sum(okT), NB, median(DR[okT, "TW:rounds"]), max(DR[okT, "TW:rounds"]))
+  if (sum(okT) < 0.9 * NB) stop(sprintf("only %d of %d two-way draws converged and usable", sum(okT), NB)) }
 
 ## ---- 6. summary table ------------------------------------------------------------------------------------------------------------------
 ## G-033: two-sided bootstrap p with the finite-draw correction, p = min(1, 2 min((#{x <= 0} + 1) / (n + 1), (#{x >= 0} + 1) / (n + 1))), so
@@ -114,7 +190,7 @@ say("bootstrap: %d of %d draws usable", sum(ok), NB); if (sum(ok) < 0.9 * NB) st
 MIN_MARK_DRAWS <- 200L
 mark <- function(p) ifelse(p < .001, "***", ifelse(p < .01, "**", ifelse(p < .05, "*", ifelse(p < .1, "\u2020", ""))))
 if (sum(ok) < MIN_MARK_DRAWS) say("WARNING: %d usable draws (< %d): no significance marks will be printed", sum(ok), MIN_MARK_DRAWS)
-SM <- rbindlist(lapply(QN, function(q) { x <- DR[ok, q]; x <- x[is.finite(x)]; n <- length(x)
+SM <- rbindlist(lapply(setdiff(QN, c("TW:rounds", "TW:converged")), function(q) { x <- DR[if (startsWith(q, "TW:")) okT else ok, q]; x <- x[is.finite(x)]; n <- length(x)
   p <- if (n) min(1, 2 * min((sum(x <= 0) + 1) / (n + 1), (sum(x >= 0) + 1) / (n + 1))) else NA_real_
   data.table(quantity = q, point = PT[quantity == q, est], analytic_se = PT[quantity == q, se], boot_median = median(x),
              lo95 = unname(quantile(x, .025)), hi95 = unname(quantile(x, .975)), p_boot = p, sig = if (n >= MIN_MARK_DRAWS) mark(p) else "", n_draws = n) }))
