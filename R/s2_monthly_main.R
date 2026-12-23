@@ -117,7 +117,9 @@ tw_fit <- function(m = NULL, vc = FALSE, start = NULL, start_b = NULL) {
     V1 <- if (vc) s1_vc3w(m1, Db) else NULL
     c1 <- rbind(s1_contrasts(b1[k1], if (vc) V1[k1, k1] else NULL, ROLES), s1_diff_contrasts(b1[k1], if (vc) V1[k1, k1] else NULL, ROLES))
     c1 <- c1[(axis == "M" & gap == -1) | (axis == "R" & gap == -1) | (axis == "MR" & gap == 1)]
-    s1 <- s1_fit_fe(Db, dump, ref_order, terms = c(s1_terms(dump), extra, dump$Z_cols)); bb <- coef(s1$m); be <- bb[grepl("^tfe", names(bb))]; names(be) <- sub("^tfe", "", names(be))
+    s1 <- s1_fit_fe(Db, dump, ref_order, terms = c(s1_terms(dump), extra, dump$Z_cols)); bb <- coef(s1$m)
+    bfe <- if (length(extra)) bb[extra] else NULL; sfe <- if (length(extra)) sqrt(diag(vcov(s1$m)))[extra] else NULL   # PI 2026-12-23: LAz/LBz with repeat-target FE (reported, diagnostic)
+    be <- bb[grepl("^tfe", names(bb))]; names(be) <- sub("^tfe", "", names(be))
     refb <- setdiff(intersect(ref_order, as.character(unique(Db[chosen == 1L, c2]))), names(be))[1]; be <- c(setNames(0, refb), be)
     th <- be[names(be) %in% REP & is.finite(be)]; th <- pmin(pmax(th - mean(th), -5), 5)
     bbt <- B$TS[, .(dispnum, b = th[as.character(ccode)])][, .(bbar = mean(b, na.rm = TRUE)), by = dispnum][is.finite(bbar)]
@@ -128,9 +130,9 @@ tw_fit <- function(m = NULL, vc = FALSE, start = NULL, start_b = NULL) {
     if (r == TW_MAX) break
     LL <- cf_anticip(f2, GRID, th); prev <- cur; rounds <- r + 1L; start_b <- f2$b }
   ex <- if (length(extra)) c(b1[extra], if (vc) sqrt(diag(V1))[extra] else NULL) else NULL
-  q <- c(setNames(c1$est, paste("TW:S1NF", c1$alt, c1$axis, c1$gap, sep = ".")), setNames(b1[extra], paste0("TW:S1.", extra)),
+  q <- c(setNames(c1$est, paste("TW:S1NF", c1$alt, c1$axis, c1$gap, sep = ".")), setNames(b1[extra], paste0("TW:S1.", extra)), if (length(bfe)) setNames(bfe, paste0("TW:S1FE.", extra)),
          setNames(f2$b[grepl(":", names(f2$b)) & !grepl("int@mean", names(f2$b))], paste0("TW:", names(f2$b)[grepl(":", names(f2$b)) & !grepl("int@mean", names(f2$b))])))
-  list(q = q, c1 = c1, f2 = f2, b1 = b1, V1 = V1, extra = extra, LL = LL, rounds = rounds, converged = conv) }
+  list(q = q, c1 = c1, f2 = f2, b1 = b1, V1 = V1, extra = extra, LL = LL, rounds = rounds, converged = conv, bfe = bfe, sfe = sfe) }
 
 ## ---- 4. point fit ------------------------------------------------------------------------------------------------------------------------
 P0 <- fit_all(vc = TRUE)
@@ -144,6 +146,7 @@ if (TWOWAY == 1L) {
   se2t <- sqrt(diag(T0$f2$V)); nmt <- names(T0$f2$b); se1t <- sqrt(diag(T0$V1))
   PT <- rbind(PT, T0$c1[, .(quantity = paste("TW:S1NF", alt, axis, gap, sep = "."), est, se)],
               data.table(quantity = paste0("TW:S1.", T0$extra), est = unname(T0$b1[T0$extra]), se = unname(se1t[T0$extra])),
+              data.table(quantity = paste0("TW:S1FE.", T0$extra), est = unname(T0$bfe), se = unname(T0$sfe)),   # model SEs (not clustered)
               data.table(quantity = paste0("TW:", nmt), est = unname(T0$f2$b), se = unname(se2t[nmt])))
   say("two-way point: converged in %d rounds | coal-bil M %.2f R %.2f diagonal %.2f | LAz %.2f (%.2f) LBz %.2f (%.2f) | stage-2 bbar A %.2f B %.2f",
       T0$rounds, T0$c1[alt == "coal-bil" & axis == "M", est], T0$c1[alt == "coal-bil" & axis == "R", est], T0$c1[alt == "coal-bil" & axis == "MR", est],
