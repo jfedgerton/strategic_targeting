@@ -177,16 +177,21 @@ tie_opp_terms <- function(design) vapply(c("A", "B", "O"), function(al) { t <- g
 ## ---- the joint two-stage FE model on one cell ------------------------------------------------------------------------------------------
 ## returns a long table: stage-1 FE contrasts (two-way SE), stage-2 surface contrasts and theta (two-way SE conditional on bbar), counts
 ## s1t: stage-1 term set (ladder models; NULL = full model). lean = TRUE skips the between-target fits (S1NF, S1NFT), which do not depend on the ladder model
+## bbar per dispute (PI 2026-12-23): mean theta over the target side; a side with no repeat target (no theta) gets bbar = 0 and bbar_none = 1
+## and stays in (before: dropped, 38 of 544 disputes in the main cell). With fill_b every target has a value, so bbar_none is constant and
+## fit_mnl drops it. Same rule as R/s2_monthly_main.R (mk_bbar) and the counterfactual design (R/lib/s2_cf.R).
+bbar_table <- function(TS, b) { z <- TS[, .(dispnum, b = b[as.character(ccode)])][, .(bbar = mean(b, na.rm = TRUE)), by = dispnum]
+  z[, bbar_none := as.integer(!is.finite(bbar))][bbar_none == 1L, bbar := 0]; stopifnot(!anyNA(z$bbar)); z }
 joint_fe_cell <- function(D, dump, X, TS, design = S2_REF_DESIGN, fill_b = FALSE, s1t = NULL, lean = FALSE, s2alone = FALSE) {   # s2alone (PI 2026-12-19): skip the stage-2-alone fit where it would repeat another model's (same stage-2 rows and design)   # fill_b: robustness, targets without a repeat-target FE get b = 0 (the mean)
   ch <- D[chosen == 1L]; NCH0 <- sort(table(ch$c2), decreasing = TRUE); REP <- names(NCH0)[NCH0 >= 2]
   s1 <- if (is.null(s1t)) s1_fit_fe(D, dump, names(NCH0)) else s1_fit_fe(D, dump, names(NCH0), terms = s1t); b1 <- coef(s1$m); keep <- !grepl("^tfe", names(b1)); V1 <- s1_vc2w(s1$m, s1$dd)
   bfe <- b1[!keep]; names(bfe) <- sub("^tfe", "", names(bfe)); bfe <- c(setNames(0, levels(s1$dd$tfe)[1]), bfe)   # the reference level actually used by the fit
   b <- bfe[names(bfe) %in% REP & is.finite(bfe)]; b <- pmin(pmax(b - mean(b), -5), 5)
   if (fill_b) { nt <- setdiff(as.character(unique(TS$ccode)), names(b)); b <- c(b, setNames(rep(0, length(nt)), nt)) }   # robustness (PI 2026-11-24): one-time / unchosen targets at the mean
-  bb <- TS[, .(dispnum, b = b[as.character(ccode)])][, .(bbar = mean(b, na.rm = TRUE)), by = dispnum][is.finite(bbar)]
+  bb <- bbar_table(TS, b)   # PI 2026-12-23: every dispute kept (bbar 0 + bbar_none when the target side has no repeat target)
   X1 <- merge(X, bb, by = "dispnum")
-  F_t <- fit_mnl(X1, lapply(design, function(v) c(v, "bbar")), "cell")
-  sc <- surf_contrasts(F_t)[, .(stage = "S2", alt, axis, gap, est, se)]
+  F_t <- fit_mnl(X1, lapply(design, function(v) c(v, "bbar", "bbar_none")), "cell")
+  sc <- rbind(surf_contrasts(F_t), surf_diag(F_t))[, .(stage = "S2", alt, axis, gap, est, se)]
   th <- data.table(stage = "S2", alt = c("A", "B", "O"), axis = "theta", gap = NA_real_, est = F_t$b[c("A:bbar", "B:bbar", "O:bbar")], se = sqrt(diag(F_t$V))[c("A:bbar", "B:bbar", "O:bbar")])
   tq <- tie_terms(design)   # the design's tie term per option (own-side tie; opposing-side ties come from tie_opp_terms)
   tie <- data.table(stage = "S2", alt = c("A", "B", "O"), axis = "tie_sum", gap = NA_real_, est = unname(F_t$b[tq]), se = unname(sqrt(diag(F_t$V))[tq]))
@@ -211,7 +216,7 @@ joint_fe_cell <- function(D, dump, X, TS, design = S2_REF_DESIGN, fill_b = FALSE
   s2a <- if (!lean && s2alone) data.table(stage = "S2ALONE", alt = NA_character_, axis = "failed", gap = NA_real_, est = NA_real_, se = NA_real_) else NULL   # replaced below when the fit succeeds
   F_a <- if (!lean && s2alone) tryCatch(fit_mnl(X1, design, "cell_s2alone"), error = function(e) { message("stage-2 alone failed: ", conditionMessage(e)); NULL }) else NULL   # GPT G-029: keep the joint rows
   if (!is.null(F_a)) { sea <- sqrt(diag(F_a$V))
-    s2a <- rbind(surf_contrasts(F_a)[, .(stage = "S2ALONE", alt, axis, gap, est, se)],
+    s2a <- rbind(rbind(surf_contrasts(F_a), surf_diag(F_a))[, .(stage = "S2ALONE", alt, axis, gap, est, se)],
                  data.table(stage = "S2ALONE", alt = c("A", "B", "O"), axis = "tie_sum", gap = NA_real_, est = unname(F_a$b[tq]), se = unname(sea[tq])),
                  data.table(stage = "S2ALONE", alt = c("A", "B", "O"), axis = "tie_opp", gap = NA_real_, est = unname(ifelse(is.na(to), NA_real_, F_a$b[to])), se = unname(ifelse(is.na(to), NA_real_, sea[to]))))
     if ("cO_dM" %in% design$O) for (ax in c("M", "R")) for (sg in c(1, -1)) { tt <- paste0("O:cO_d", ax, c("", "2"))
@@ -221,7 +226,7 @@ joint_fe_cell <- function(D, dump, X, TS, design = S2_REF_DESIGN, fill_b = FALSE
       s2a <- rbind(s2a, data.table(stage = "S2ALONEC", alt = "O", axis = "MR", gap = 1, est = sum(a * F_a$b), se = sqrt(max(drop(t(a) %*% F_a$V %*% a), 0)))) } }
   out <- rbind(s1_contrasts(b1[keep], V1[keep, keep], dump$roles), s1_diff_contrasts(b1[keep], V1[keep, keep], dump$roles), nf, nft, sc, th, tie, cc, s2a)
   out[, `:=`(n_s1_events = nrow(ch), n_s2_rows = F_t$n, n_s2_A = sum(X1$y == "A"), n_s2_B = sum(X1$y == "B"), n_s2_O = sum(X1$y == "orig"))]
-  setattr(out, "disp_joint", sort(unique(X1$dispnum)))   # the joint model's disputes (finite bbar); main_table fits stage 2 alone on these
+  setattr(out, "disp_joint", sort(unique(X1$dispnum)))   # the joint model's disputes (all, since 2026-12-23); main_table fits stage 2 alone on these
   out
 }
 
@@ -254,9 +259,9 @@ joint_fe_draw <- function(D, dump, X, TS, m, ref_order, design = S2_REF_DESIGN, 
     vT <- c(setNames(cT$est, paste("S1NFT", cT$alt, cT$axis, cT$gap, sep = ".")), setNames(coef(mT)[TT], paste0("S1NFT.", dump$roles, ".tie"))) }
   b <- be[names(be) %in% REP & is.finite(be)]; b <- pmin(pmax(b - mean(b), -5), 5)
   if (fill_b) { nt <- setdiff(as.character(unique(TS$ccode)), names(b)); b <- c(b, setNames(rep(0, length(nt)), nt)) }
-  bbt <- TS[, .(dispnum, b = b[as.character(ccode)])][, .(bbar = mean(b, na.rm = TRUE)), by = dispnum][is.finite(bbar)]
+  bbt <- bbar_table(TS, b)
   Xb <- merge(X, bbt, by = "dispnum"); wt <- m[as.character(Xb$dispnum)]; Xb <- Xb[wt > 0]; wt <- wt[wt > 0]
-  ft <- fit_mnl(Xb, lapply(design, function(v) c(v, "bbar")), "boot", vc = FALSE, w = as.numeric(wt))
+  ft <- fit_mnl(Xb, lapply(design, function(v) c(v, "bbar", "bbar_none")), "boot", vc = FALSE, w = as.numeric(wt))
   if (!"A:bbar" %in% names(ft$b)) stop("bbar dropped by the separation rule in this draw")
   sc <- surf_contrasts(ft)
   v <- c(setNames(c1$est, paste("S1", c1$alt, c1$axis, c1$gap, sep = ".")), vN, vT, setNames(sc$est, paste("S2", sc$alt, sc$axis, sc$gap, sep = ".")),

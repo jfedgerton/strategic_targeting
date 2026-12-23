@@ -93,6 +93,13 @@ surf_contrasts <- function(f) {
       out[[length(out) + 1L]] <- data.table(alt = al, axis = ax, gap = sg, est = est, se = se, status = "ok") } }
   rbindlist(out)
 }
+## stage-2 diagonal (PI 2026-12-23): the joiner's utility at a gap of dM = -1, dR = +1 to the side it would fight (that side one SD stronger
+## and one SD less central at once) against a peer, per option: -b_dM + b_dM2 + b_dR + b_dR2 - b_dMR (weights S1_DIAG, R/lib/s2_cell.R).
+## The only stage-2 statistic that carries the dM x dR interaction. NA when a term of the full surface is absent (linear designs, separation).
+surf_diag <- function(f) rbindlist(lapply(names(SURF_TERMS), function(al) { tt <- paste0(al, ":", SURF_TERMS[[al]], c("dM", "dM2", "dR", "dR2", "dMR"))
+  if (!all(tt %in% names(f$b))) return(data.table(alt = al, axis = "MR", gap = 1, est = NA_real_, se = NA_real_, status = "term dropped"))
+  a <- setNames(numeric(length(f$b)), names(f$b)); a[tt] <- c(-1, 1, 1, 1, -1)
+  data.table(alt = al, axis = "MR", gap = 1, est = sum(a * f$b), se = if (!is.null(f$V)) sqrt(max(drop(t(a) %*% f$V %*% a), 0)) else NA_real_, status = "ok") }))
 wald <- function(f, terms) { terms <- intersect(terms, names(f$b)); if (!length(terms)) return(c(chi2 = NA, df = 0, p = NA))
   d <- f$b[terms]; S <- f$V[terms, terms, drop = FALSE]; w <- tryCatch(as.numeric(t(d) %*% solve(S, d)), error = function(e) NA_real_)
   c(chi2 = w, df = length(terms), p = if (is.na(w)) NA_real_ else pchisq(w, length(terms), lower.tail = FALSE)) }
