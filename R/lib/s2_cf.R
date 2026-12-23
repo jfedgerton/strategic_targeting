@@ -64,8 +64,10 @@ cf_build <- function(P, K, I, W) {
 
 cf_grid <- function(D, DT, I, W, vars, block = 40L) {
   DEC <- unique(D[chosen == 1L, .(ev_id, disp, i = c1)]); stopifnot(!anyDuplicated(DEC$ev_id))
-  DEC <- merge(DEC, DT[, .(disp = dispnum, onset_year, onset_lo)], by = "disp")
-  if (nrow(DEC) != D[chosen == 1L, uniqueN(ev_id)]) stop("cf_grid: stage-1 decisions without a stage-2 dispute record")
+  n_dec <- nrow(DEC); DEC <- merge(DEC, DT[, .(disp = dispnum, onset_year, onset_lo)], by = "disp")
+  ## audit A-03: a stage-1 decision whose dispute has no stage-2 record (outside the build's selected disputes) has no onset design, so its
+  ## candidates get LA = LB = 0 (no anticipated joining), counted in n_nodisp; more than 5% of decisions is a stop (my pick)
+  n_nodisp <- n_dec - nrow(DEC); if (n_nodisp > 0.05 * n_dec) stop(sprintf("cf_grid: %d of %d stage-1 decisions have no stage-2 dispute record", n_nodisp, n_dec))
   CAND <- merge(unique(D[, .(ev_id, j = c2)]), DEC, by = "ev_id")[j != i]; CAND[, id := .I]
   SYS <- I$PV[is.finite(M) & is.finite(R), .(ccode, ty = year)]
   keep <- c("id", "ccode", vars, "avail_A", "avail_B", "avail_orig"); out <- list(); n_na <- 0L
@@ -81,7 +83,7 @@ cf_grid <- function(D, DT, I, W, vars, block = 40L) {
   stopifnot(!anyNA(CS$cs_i))   # every initiator has a capability share at t - 1
   ## a candidate target without a capability share at t - 1 has no counterfactual rows (its surface and share are undefined): LA = LB = 0,
   ## i.e. no anticipated joining (the scripts/anticip_*.R rule), counted in n_nocap
-  list(G = G, CS = CS, n_na = n_na, n_nocap = sum(is.na(CS$cs_j))) }
+  list(G = G, CS = CS, n_na = n_na, n_nocap = sum(is.na(CS$cs_j)), n_nodisp = n_nodisp, n_nogrid = nrow(CAND) - uniqueN(G$id)) }
 
 ## onset joining under a stage-2 fit (fit_mnl object); G is read-only (no columns added), predictions in blocks of 1e6 rows
 cf_anticip <- function(f2, GR, theta) {

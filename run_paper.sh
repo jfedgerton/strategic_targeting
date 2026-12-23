@@ -200,7 +200,7 @@ if has 10; then
   for SM in fmid mid; do
     BDM=$PP/builds/w${WINDOW_MAIN}_${SM}; DPM=$DUMPS/long_init_bon$(wtag $WINDOW_MAIN)_relyear_${SM}.rds; OM=$PP/monthly_main/$SM
     [ -s $BDM/s2_meta.rds ] && [ -s $DPM ] || die "step 10: missing build $BDM or dump $DPM"
-    MMS="$(h R/s2_monthly_main.R) $(h R/lib/s2.R) $(h R/lib/s2_fit.R) $(h R/lib/s2_cell.R) $(h R/lib/sry.R) $(for f in $BDM/*.rds; do h $f; done) $(for f in $S2/edges/edges_book_raw.rds $S2/edges/edges_book_c12.rds; do [ -s $f ] && h $f; done) $(h $DPM) $(h $MAINF) B$B_MAIN TW$TWOWAY $([ "$TWOWAY" = 1 ] && echo "$(h R/lib/s2_cf.R) $(h $O/layers_dy.rds)")"   # G-035: every build file and the BOOK edge files; two-way inputs
+    MMS="$(h R/s2_monthly_main.R) $(h R/lib/s2.R) $(h R/lib/s2_fit.R) $(h R/lib/s2_cell.R) $(h R/lib/sry.R) $(for f in $BDM/*.rds; do h $f; done) $(for f in $S2/edges/edges_book_raw.rds $S2/edges/edges_book_c12.rds; do [ -s $f ] && h $f; done) $(h $DPM) $(h $MAINF) B$B_MAIN TW$TWOWAY $(if [ "$TWOWAY" = 1 ]; then echo "$(h R/lib/s2_cf.R) $(h $O/layers_dy.rds)"; fi)"   # G-035: every build file and the BOOK edge files; two-way inputs
     if [ -s $OM/monthly_main_table.csv ] && fresh $OM/monthly_main_table.csv "$MMS"; then say "monthly main $SM up to date (skipped)"; continue; fi
     runR "point:|monthly rows|monthly ties|bootstrap:|two-way|MONTHLY_MAIN_DONE|Error" R/s2_monthly_main.R --build=$BDM --dump=$DPM --positions=$MAINF --spec="$MAIN_SPEC" \
       --edges_dir=$S2/edges --out=$OM --B=$B_MAIN --cores=$CORES --twoway=$TWOWAY --layers=$O/layers_dy.rds || die "monthly main $SM failed"

@@ -110,18 +110,20 @@ if has 4; then
     local B0=${SP%%|*}; local PF; if [[ $B0 == G* ]]; then PF=$POSD/positions_core_${B0%%_*}.rds; else PF=$POSD/positions_core_${B0}.rds; fi
     [ -s $DP ] || { echo "missing dump $DP (step 1, A_lead1)" > $OD.err; return 1; }; [ -s $BD/s2_meta.rds ] || { echo "missing build $BD" > $OD.err; return 1; }
     [ -s $PF ] || { echo "missing positions $PF" > $OD.err; return 1; }
-    local S="$(h R/s2_monthly_main.R) $(h R/lib/s2_cf.R) $(h R/lib/s2.R) $(h R/lib/s2_fit.R) $(h R/lib/s2_cell.R) $(h $DP) $(h $PF) $(h $O/layers_dy.rds) $(for f in $BD/*.rds; do h $f; done) $SP"
-    if [ -s $OD/monthly_main_point.csv ] && fresh $OD/monthly_main_point.csv "$S"; then return 0; fi
-    mkdir -p $OD; Rscript R/s2_monthly_main.R --build=$BD --dump=$DP --positions=$PF --spec="$SP" --edges_dir=$S2/edges --out=$OD --B=0 --cores=1 \
+    local EFL=$S2/edges/edges_book_raw.rds; [[ $B0 == G* ]] && EFL=$S2/edges/grid_layers.rds   # audit A-05: the spec's edge file and every lib file
+    local S="$(h R/s2_monthly_main.R) $(for f in R/lib/s2_cf.R R/lib/s2.R R/lib/s2_fit.R R/lib/s2_cell.R R/lib/sry.R R/lib/grid.R; do h $f; done) $(h $EFL) $(h $DP) $(h $PF) $(h $O/layers_dy.rds) $(for f in $BD/*.rds; do h $f; done) $SP"
+    if [ -s $OD/monthly_main_point.csv ] && fresh $OD/monthly_main_point.csv "$S" && [ -e $OD.ok ]; then rm -f $OD.err; return 0; fi
+    rm -f $OD.ok $OD.err   # audit A-06/A-14: only a cell that finishes in this run is marked ok (and summarised)
+    mkdir -p $OD; R_DATATABLE_NUM_THREADS=$(( CORES / PAR > 0 ? CORES / PAR : 1 )) Rscript R/s2_monthly_main.R --build=$BD --dump=$DP --positions=$PF --spec="$SP" --edges_dir=$S2/edges --out=$OD --B=0 --cores=1 \
       --twoway=1 --layers=$O/layers_dy.rds > $OD/run.log 2>&1 || { tail -5 $OD/run.log > $OD.err; return 1; }
-    stamp $OD/monthly_main_point.csv "$S"; rm -f $OD.err; }
+    stamp $OD/monthly_main_point.csv "$S"; touch $OD.ok; }
   for W in $MVW; do for SM in fmid mid; do for SP in "$MAIN_SPEC" 'Graw_hyper_book|igo+def+off+dca+pta|pr'; do
     TAG=main; [[ $SP == G* ]] && TAG=hyper
     while [ "$(jobs -rp | wc -l | tr -d ' ')" -ge "$PAR" ]; do sleep 5; done
     ( tw_cell $W $SM "$SP" $TAG ) &
   done; done; done; wait
   for f in $TWD/*.err; do [ -e "$f" ] && { say "WARNING: two-way cell $(basename $f .err) failed: $(tail -1 $f)"; TWFAIL="$TWFAIL $(basename $f .err)"; }; done
-  runR "TWOWAY_SUMMARY|Error" -e 'library(data.table); d <- commandArgs(TRUE)[1]; fs <- Sys.glob(file.path(d, "*_w*_*", "monthly_main_point.csv"))
+  runR "TWOWAY_SUMMARY|Error" -e 'library(data.table); d <- commandArgs(TRUE)[1]; fs <- Sys.glob(file.path(d, "*_w*_*", "monthly_main_point.csv")); fs <- fs[file.exists(paste0(dirname(fs), ".ok"))]
     X <- rbindlist(lapply(fs, function(f) { m <- regmatches(basename(dirname(f)), regexec("^(main|hyper)_w([0-9])_(fmid|mid)$", basename(dirname(f))))[[1]]
       cbind(fread(f)[grepl("^TW:S1|^S1NF.coal-bil|^TW:[ABO]:(bbar|mean_tie)", quantity)], measure = m[2], window = as.integer(m[3]), sample = m[4]) }))
     fwrite(X, file.path(d, "..", "summary", "twoway_named.csv")); cat("TWOWAY_SUMMARY", length(fs), "cells\n")' $TWD || die "two-way summary failed"

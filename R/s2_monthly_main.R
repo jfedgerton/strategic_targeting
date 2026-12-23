@@ -30,6 +30,7 @@ BUILD <- opt("build"); DUMPF <- opt("dump"); POSF <- opt("positions"); SPEC <- o
 NB <- as.integer(opt("B", "2000")); CORES <- as.integer(opt("cores", "8")); BLOCK <- as.integer(opt("block", "50"))
 TWOWAY <- as.integer(opt("twoway", "0")); LAYF <- opt("layers"); TW_TOL <- 0.01; TW_MAX <- 10L
 UNITW <- as.integer(opt("unit_weights_test", "0"))   # TEST ONLY (plan test 3): every bootstrap weight 1, so each draw must equal the point fit
+if (UNITW == 1L && grepl("monthly_main|multiverse|/paper/", OUT)) stop("--unit_weights_test=1 is for tests only and may not write into a paper or multiverse output folder")
 stopifnot(!is.null(BUILD), !is.null(DUMPF), !is.null(POSF), !is.null(SPEC), !is.null(EDIR), !is.null(OUT), NB >= 0L, BLOCK >= 1L, TWOWAY %in% 0:1)
 if (TWOWAY == 1L) { stopifnot(!is.null(LAYF), file.exists(LAYF)); source(file.path(RD, "lib", "s2_cf.R")) }
 dir.create(OUT, showWarnings = FALSE, recursive = TRUE); t0 <- Sys.time()
@@ -102,7 +103,8 @@ if (TWOWAY == 1L) {
   DTs <- as.data.table(readRDS(file.path(BUILD, "s2_disputes.rds")))
   GRID <- cf_grid(D, DTs, CFI, W_REF, unique(unlist(DSN))); rm(CFI); invisible(gc())
   say("two-way: counterfactual onset grid %s rows over %d candidate targets of %d decisions (%d rows dropped for a missing term; %d candidates without a t - 1 capability share get LA = LB = 0)",
-      format(nrow(GRID$G), big.mark = ","), uniqueN(GRID$G$id), uniqueN(GRID$G$ev_id), GRID$n_na, GRID$n_nocap) }
+      format(nrow(GRID$G), big.mark = ","), uniqueN(GRID$G$id), uniqueN(GRID$G$ev_id), GRID$n_na, GRID$n_nocap)
+  say("two-way: %d stage-1 decisions without a stage-2 dispute record and %d candidates without grid rows get LA = LB = 0", GRID$n_nodisp, GRID$n_nogrid) }
 tw_fit <- function(m = NULL, vc = FALSE, start = NULL, start_b = NULL) {
   Db <- copy(D); if (!is.null(m)) { Db[, w := w * m[as.character(disp)]]; Db <- Db[w > 0] }
   LL <- start; prev <- NULL; rounds <- 0L; conv <- FALSE
@@ -136,7 +138,9 @@ se2 <- sqrt(diag(P0$f2$V)); nm2 <- names(P0$f2$b)
 PT <- rbind(P0$c1[, .(quantity = paste("S1NF", alt, axis, gap, sep = "."), est, se)],
             data.table(quantity = nm2, est = unname(P0$f2$b), se = unname(se2[nm2])))
 if (TWOWAY == 1L) {
-  T0 <- tw_fit(vc = TRUE); if (!T0$converged) stop(sprintf("two-way point fit did not converge in %d rounds", TW_MAX))
+  T0 <- tw_fit(vc = TRUE)
+  if (!T0$converged) { PT[, z := est / se]; fwrite(PT, file.path(OUT, "monthly_main_point.csv"))   # audit A-04: keep the one-way point fit
+    stop(sprintf("two-way point fit did not converge in %d rounds (one-way point fit written)", TW_MAX)) }
   se2t <- sqrt(diag(T0$f2$V)); nmt <- names(T0$f2$b); se1t <- sqrt(diag(T0$V1))
   PT <- rbind(PT, T0$c1[, .(quantity = paste("TW:S1NF", alt, axis, gap, sep = "."), est, se)],
               data.table(quantity = paste0("TW:S1.", T0$extra), est = unname(T0$b1[T0$extra]), se = unname(se1t[T0$extra])),
@@ -172,16 +176,18 @@ if (length(todo)) for (st in seq(1, length(todo), by = BLOCK)) {   # G-034: a fi
         error = function(e) c(setNames(rep(NA_real_, length(T0$q)), names(T0$q)), "TW:rounds" = NA_real_, "TW:converged" = 0))
       q <- c(q, tq) }
     q[QN] }, error = function(e) rep(NA_real_, length(QN))), mc.cores = CORES, mc.preschedule = FALSE)
-  for (j in seq_along(ii)) DR[ii[j], ] <- L[[j]]
+  ## a worker killed by the OS (e.g. out of memory) returns NULL or a try-error from mclapply: that draw stays all-NA (retried on a rerun) and is counted
+  bad <- 0L; for (j in seq_along(ii)) { r <- L[[j]]; if (is.numeric(r) && length(r) == length(QN)) DR[ii[j], ] <- r else bad <- bad + 1L }
+  if (bad) say("WARNING: %d draw(s) in this block returned no result (worker died, often out of memory: lower --cores); left NA, retried on a rerun", bad)
   saveRDS(list(M = DR, sig = SIG), paste0(DRF, ".tmp")); stopifnot(file.rename(paste0(DRF, ".tmp"), DRF))
   say("bootstrap: %d of %d draws done (%d failed so far)", sum(rowSums(!is.na(DR)) > 0), NB, sum(rowSums(!is.na(DR)) == 0 & seq_len(NB) %in% todo[seq_len(st + length(ii) - 1L)])) }
 one <- !grepl("^TW:", QN); ok <- rowSums(is.na(DR[, one & !grepl("^O:", QN), drop = FALSE])) == 0
 say("bootstrap: %d of %d draws usable (one-way)", sum(ok), NB); if (sum(ok) < 0.9 * NB) stop(sprintf("only %d of %d bootstrap draws usable", sum(ok), NB))
-okT <- rep(TRUE, NB)
+okT <- rep(TRUE, NB); TWFAIL <- FALSE
 if (TWOWAY == 1L) { okT <- ok & DR[, "TW:converged"] %in% 1 & rowSums(is.na(DR[, grepl("^TW:", QN) & !grepl("^TW:O:", QN), drop = FALSE])) == 0
   fwrite(data.table(draw = seq_len(NB), rounds = DR[, "TW:rounds"], converged = DR[, "TW:converged"], usable = okT), file.path(OUT, "twoway_convergence.csv"))
   say("two-way bootstrap: %d of %d draws converged and usable; rounds median %.0f (max %.0f)", sum(okT), NB, median(DR[okT, "TW:rounds"]), max(DR[okT, "TW:rounds"]))
-  if (sum(okT) < 0.9 * NB) stop(sprintf("only %d of %d two-way draws converged and usable", sum(okT), NB)) }
+  TWFAIL <- sum(okT) < 0.9 * NB }   # audit A-04: the one-way table is still written; the run stops after it
 
 ## ---- 6. summary table ------------------------------------------------------------------------------------------------------------------
 ## G-033: two-sided bootstrap p with the finite-draw correction, p = min(1, 2 min((#{x <= 0} + 1) / (n + 1), (#{x >= 0} + 1) / (n + 1))), so
@@ -190,10 +196,12 @@ if (TWOWAY == 1L) { okT <- ok & DR[, "TW:converged"] %in% 1 & rowSums(is.na(DR[,
 MIN_MARK_DRAWS <- 200L
 mark <- function(p) ifelse(p < .001, "***", ifelse(p < .01, "**", ifelse(p < .05, "*", ifelse(p < .1, "\u2020", ""))))
 if (sum(ok) < MIN_MARK_DRAWS) say("WARNING: %d usable draws (< %d): no significance marks will be printed", sum(ok), MIN_MARK_DRAWS)
-SM <- rbindlist(lapply(setdiff(QN, c("TW:rounds", "TW:converged")), function(q) { x <- DR[if (startsWith(q, "TW:")) okT else ok, q]; x <- x[is.finite(x)]; n <- length(x)
+QS <- setdiff(QN, c("TW:rounds", "TW:converged")); if (TWFAIL) QS <- QS[!startsWith(QS, "TW:")]
+SM <- rbindlist(lapply(QS, function(q) { x <- DR[if (startsWith(q, "TW:")) okT else ok, q]; x <- x[is.finite(x)]; n <- length(x)
   p <- if (n) min(1, 2 * min((sum(x <= 0) + 1) / (n + 1), (sum(x >= 0) + 1) / (n + 1))) else NA_real_
   data.table(quantity = q, point = PT[quantity == q, est], analytic_se = PT[quantity == q, se], boot_median = median(x),
              lo95 = unname(quantile(x, .025)), hi95 = unname(quantile(x, .975)), p_boot = p, sig = if (n >= MIN_MARK_DRAWS) mark(p) else "", n_draws = n) }))
 fwrite(SM, file.path(OUT, "monthly_main_table.csv"))
 print(SM[, .(quantity, point = round(point, 2), lo95 = round(lo95, 2), hi95 = round(hi95, 2), sig)], nrows = 200)
+if (TWFAIL) stop(sprintf("only %d of %d two-way draws converged and usable: table written WITHOUT the two-way rows", sum(okT), NB))
 say("MONTHLY_MAIN_DONE %s (%.1f min)", OUT, as.numeric(difftime(Sys.time(), t0, units = "mins")))
