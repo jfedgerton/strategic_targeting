@@ -121,6 +121,81 @@ s1_contrasts <- function(b, V, roles) { out <- list()
     out[[length(out) + 1L]] <- data.table(stage = "S1", alt = r, axis = "MR", gap = 1, est = sum(a * b), se = if (is.null(V)) NA_real_ else sqrt(max(drop(t(a) %*% V %*% a), 0))) }
   rbindlist(out) }
 
+## ---- F-04/05 (PI 2026-12-23, Fable design audit): pieces of the surface that the diagonal mixes, by role and as role - bil.
+## The diagonal (S1_DIAG) is identically  M(-1) + R(+1) - b_dMR,  with M(-1) = -b_dM + b_dM2 and R(+1) = b_dR + b_dR2. Rows (axis, gap):
+##   M -1, R -1, R +1, MR 1 (diagonal), "int" NA (b_dMR alone: the interaction coefficient), "int_neg" NA (-b_dMR, its contribution to the diagonal).
+## Joint Wald tests (role - bil only, chi-square): "W_curv" (dM2, dR2, dMR; 3 df) and "W_surf" (all five gap terms; 5 df); est = statistic, se = df.
+S1_F45 <- list(`M.-1` = c(dM = -1, dM2 = 1), `R.-1` = c(dR = -1, dR2 = 1), `R.1` = c(dR = 1, dR2 = 1), `MR.1` = S1_DIAG, `int.NA` = c(dMR = 1), `int_neg.NA` = c(dMR = -1))
+s1_f45 <- function(b, V, roles) { out <- list(); qf <- function(a) if (is.null(V)) NA_real_ else sqrt(max(drop(t(a) %*% V %*% a), 0))
+  alts <-c(roles, if ("bil" %in% roles) paste0(setdiff(roles, "bil"), "-bil"))
+  for (al in alts) { pos <- sub("-bil$", "", al); dif <- grepl("-bil$", al)
+    for (nm in names(S1_F45)) { dw <- S1_F45[[nm]]; a <- setNames(numeric(length(b)), names(b))
+      if (!all(paste0(names(dw), "_", pos) %in% names(b))) next
+      a[paste0(names(dw), "_", pos)] <- dw; if (dif) a[paste0(names(dw), "_bil")] <- a[paste0(names(dw), "_bil")] - dw
+      ax <- sub("\\..*$", "", nm); g <- suppressWarnings(as.numeric(sub("^.*\\.", "", nm)))
+      out[[length(out) + 1L]] <- data.table(stage = "S1", alt = al, axis = ax, gap = g, est = sum(a * b), se = qf(a)) }
+    WT <- list(W_curv = c("dM2", "dR2", "dMR"), W_surf = c("dM", "dM2", "dR", "dR2", "dMR"))
+    if (dif && !is.null(V)) for (wn in names(WT)) { tst <- WT[[wn]]
+      A <-matrix(0, length(tst), length(b), dimnames = list(tst, names(b)))
+      for (t_ in tst) { A[t_, paste0(t_, "_", pos)] <- 1; A[t_, paste0(t_, "_bil")] <- -1 }
+      d <- drop(A %*% b); S <- A %*% V %*% t(A); W <- drop(t(d) %*% MASS::ginv(S) %*% d)
+      out[[length(out) + 1L]] <- data.table(stage = "S1", alt = al, axis = wn, gap = NA_real_, est = W, se = length(tst)) } }
+  r <- rbindlist(out)
+  ## identity check: diagonal = M(-1) + R(+1) - b_dMR for every alt
+  for (al in unique(r$alt)) { x <- r[alt == al]; if (all(c("M", "R", "MR", "int") %in% x$axis))
+    stopifnot(abs(x[axis == "MR", est] - (x[axis == "M" & gap == -1, est] + x[axis == "R" & gap == 1, est] - x[axis == "int", est])) < 1e-9) }
+  r }
+## the five role - bil gap-coefficient differences (dM, dM2, dR, dR2, dMR): stored per bootstrap draw so the joint Wald tests can also be
+## computed with the draws' covariance (W = d' S^-1 d, S = cov of the draws; curvature = the last three)
+s1_f45_dcoef <- function(b, roles) { out <- c(); for (r in setdiff(roles, "bil")) for (t_ in c("dM", "dM2", "dR", "dR2", "dMR"))
+  out[paste0(r, "-bil.", t_)] <- b[[paste0(t_, "_", r)]] - b[[paste0(t_, "_bil")]]; out }
+## Wald p-value for the W_* rows (est = statistic, se = df)
+s1_f45_p <- function(r) r[, p := ifelse(axis %in% c("W_curv", "W_surf"), pchisq(est, se, lower.tail = FALSE), 2 * pnorm(-abs(est / se)))][]
+
+## ---- F-02 (PI 2026-12-23): the initiating side's position at onset for coalition decisions. Partners = the other side-A members at onset
+## (baseline, or entry within the build's window W: s2_classification at W, baseline | m_entry <= W; main W = 1), taken only from the weight-group
+## disputes in which the lead itself is a side-A baseline member (else a later war's alignment leaks in: WWII, dispute 258). Bilateral rows unchanged.
+##   sum:  M_side = log(cs_i + sum_k cs_k),        R_side = log(PR_i + sum_k PR_k)          (R = log PageRank, so PR = exp(R))
+##   tw:   M_side = log(cs_i + sum_k w_ik cs_k),   R_side = log(PR_i + sum_k w_ik PR_k)     (w_ik in [0,1]: the spec's lead-partner tie at t - 1)
+## Gaps use the dump's material scale (S_M recovered from dM, constant) and the stage-1 per-year relational scale. Partners leave their own
+## coalition's choice set (is_partner rows). Returns D with dM_lead, dR_lead, dM_sum, dR_sum, dM_tw, dR_tw, np, is_partner, and the partner table.
+s1_side_gaps <- function(D, CL1, key, R, PV, EDGE) {
+  D <- copy(D); kk <- paste(key$ccode, key$year); Rof <- function(c, y) R[match(paste(c, y), kk)]
+  pk <- paste(PV$ccode, PV$year); Mof <- function(c, y) PV$M[match(paste(c, y), pk)]
+  Ek <- EDGE[, .(k = paste(pmin(a, b), pmax(a, b), year), w)]; stopifnot(!anyDuplicated(Ek$k))
+  tie <- function(a, b, y) { v <- Ek$w[match(paste(pmin(a, b), pmax(a, b), y), Ek$k)]; ifelse(is.na(v), 0, v) }
+  CL1 <- as.data.table(CL1); stopifnot(uniqueN(CL1$W) == 1L); WW <- CL1$W[1]   # the build's co-originator window (main: 1 month)
+  partners <- function(d, lead) { dd <- as.integer(strsplit(d, ";")[[1]])
+    ok <- CL1[dispnum %in% dd & ccode == lead & side_rel == "A" & baseline == TRUE, unique(dispnum)]
+    sort(unique(CL1[dispnum %in% ok & side_rel == "A" & ccode != lead & (baseline == TRUE | m_entry <= WW), ccode])) }
+  D[, `:=`(Mi = Mof(c1, yr - 1L), Mj = Mof(c2, yr - 1L), Ri = Rof(c1, yr - 1L), Rj = Rof(c2, yr - 1L))]
+  stopifnot(!anyNA(D[, .(Mi, Mj, Ri, Rj)]))
+  sMv <- D[abs(dM) > 0.05, (Mi - Mj) / dM]; S_M <- median(sMv); stopifnot(max(abs(sMv - S_M)) < 1e-6)
+  sc <- tapply(R, key$year, s2_gap_scale); stopifnot(max(abs(D[, (Ri - Rj) / sc[as.character(yr)]] - D$dR)) < 1e-9)
+  ch <- D[chosen == 1L]; stopifnot(!anyDuplicated(ch$ev_id))
+  np_all <- mapply(function(d, l) length(partners(d, l)), ch$dispnums, ch$c1)
+  if (any(np_all[ch$type == 0L] > 0L) || any(np_all[ch$type == 1L] == 0L))
+    stop(sprintf("F-02 partners disagree with the dump's onset coding: %d bilateral decisions with a partner, %d coalition decisions without one",
+                 sum(np_all[ch$type == 0L] > 0L), sum(np_all[ch$type == 1L] == 0L)))
+  PT <- rbindlist(lapply(which(ch$type == 1L), function(r) { x <- ch[r]; p <- partners(x$dispnums, x$c1); y <- x$yr - 1L
+    data.table(ev_id = x$ev_id, c1 = x$c1, yr = x$yr, partner = p, Mk = Mof(p, y), Rk = Rof(p, y), w_ik = tie(x$c1, p, y)) }))
+  if (anyNA(PT[, .(Mk, Rk)])) stop("F-02: partner without a t - 1 capability share or position: ", paste(PT[is.na(Mk) | is.na(Rk), paste(ev_id, partner)], collapse = " "))
+  SIDE <- PT[, .(np = .N, sM = sum(exp(Mk)), sMw = sum(w_ik * exp(Mk)), sR = sum(exp(Rk)), sRw = sum(w_ik * exp(Rk))), by = ev_id]
+  D <- merge(D, SIDE, by = "ev_id", all.x = TRUE); for (v in c("np", "sM", "sMw", "sR", "sRw")) set(D, which(is.na(D[[v]])), v, 0)
+  D[, `:=`(dM_lead = dM, dR_lead = dR, dM_sum = (log(exp(Mi) + sM) - Mj) / S_M, dM_tw = (log(exp(Mi) + sMw) - Mj) / S_M,
+           dR_sum = (log(exp(Ri) + sR) - Rj) / sc[as.character(yr)], dR_tw = (log(exp(Ri) + sRw) - Rj) / sc[as.character(yr)])]
+  stopifnot(D[type == 0L, max(abs(c(dM_sum - dM, dM_tw - dM, dR_sum - dR, dR_tw - dR)))] < 1e-9)
+  D[, is_partner := FALSE]; D[PT, on = .(ev_id, c2 = partner), is_partner := TRUE]; stopifnot(D[is_partner == TRUE & chosen == 1L, .N] == 0L)
+  setorder(D, ev_id, row); list(D = D[], PT = PT, S_M = S_M) }
+## set the stage-1 gap columns from one version (lead / sum / tw for each axis) and rebuild the squared, cross and by-role terms
+s1_regap <- function(D, mv, rv, roles) { D <- copy(D); D[, `:=`(dM = get(paste0("dM_", mv)), dR = get(paste0("dR_", rv)))]
+  D[, `:=`(dM2 = dM^2, dR2 = dR^2, dMR = dM * dR)]
+  for (g in seq_along(roles) - 1L) for (v in c("dM", "dM2", "dR", "dR2", "dMR")) D[, paste0(v, "_", roles[g + 1]) := get(v) * (type == g)]
+  D[] }
+## F-02 columns (PI 2026-12-23): lead M + lead R (partners out of the choice set) and tie-weighted M + R. The summed columns were dropped by
+## the PI: an unweighted sum of partner capability absorbs what ties mobilize (it "washes out relational"); dM_sum / dR_sum stay in the data
+S1_SIDE_COLS <- list(lead = c("lead", "lead"), tw = c("tw", "tw"))
+
 ## ---- stage 2 inputs for a measure: gaps from its positions, ties from its edges (one-shot, month-0 rosters, onset year - 1) ----------
 s2_prepare <- function(B, key, R, EDGE, with_c = FALSE) {   # with_c (model C, PI 2026-12-19): add the dispute-level primary initiator - primary target gap surface cO_*
   ## new-state robustness build (meta newstate_t): the measure's t - 1 lookups (positions, ties) fall back to year t exactly as in the build

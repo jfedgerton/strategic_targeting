@@ -44,6 +44,28 @@ mp <- B$meta; SAME_M <- !is.null(mp$poscol) && identical(mp$poscol, SPEC)   # th
 E <- s2_spec_edges("core", SPEC, EDIR); X <- s2_prepare(B, key, R, E); D <- s1_prepare(dump, key, R)
 ref_order <- names(sort(table(D[chosen == 1L, c2]), decreasing = TRUE))
 say("build %s (W %d) | main frame %s: %d decisions, %d coalition | spec %s", BUILD, W_REF, basename(DUMPF), D[chosen == 1L, .N], D[chosen == 1L & type == 1L, .N], SPEC)
+## F-02 (PI-approved plan 2026-12-23, Fable audit): stage-1 gaps from the initiating side at onset for coalition decisions (summed / tie-weighted
+## capability and PageRank of the lead and its onset partners), partners out of their own coalition's choice set; robustness columns, one-way,
+## bootstrapped with the rest (R/lib/s2_cell.R s1_side_gaps, S1_SIDE_COLS). The main model (lead gaps, full choice set) is unchanged.
+CLF <- file.path(BUILD, "s2_classification_w0_6.rds"); stopifnot(file.exists(CLF))
+CL1 <- as.data.table(readRDS(CLF))[W == W_REF]; stopifnot(nrow(CL1) > 0L)
+SG <- s1_side_gaps(D, CL1, key, R, as.data.table(B$SI$PV)[, .(ccode, year, M)], E)
+DSC <- lapply(S1_SIDE_COLS, function(v) s1_regap(SG$D[is_partner == FALSE], v[1], v[2], ROLES))
+fwrite(SG$PT, file.path(OUT, "f02_partners.csv"))
+say("F-02: %d onset partners over %d coalition decisions (1 to %d each; %d partner rows left their coalition's choice set); median coalition gap shift: M sum %.2f tw %.2f, R sum %.2f tw %.2f",
+    nrow(SG$PT), uniqueN(SG$PT$ev_id), max(SG$PT[, .N, by = ev_id]$N), SG$D[is_partner == TRUE, .N],
+    SG$D[chosen == 1L & type == 1L, median(dM_sum - dM_lead)], SG$D[chosen == 1L & type == 1L, median(dM_tw - dM_lead)],
+    SG$D[chosen == 1L & type == 1L, median(dR_sum - dR_lead)], SG$D[chosen == 1L & type == 1L, median(dR_tw - dR_lead)])
+## F-04/05 rows for one stage-1 fit: the surface pieces (s1_f45) and the five coal - bil coefficient differences (for the bootstrap Wald)
+f45_fit <- function(Dx, m, vc) { if (!is.null(m)) { Dx <- copy(Dx); Dx[, w := w * m[as.character(disp)]]; Dx <- Dx[w > 0] }
+  mm <- s1_fit_nofe(Dx, dump); b <- coef(mm); k <- names(b) %in% s1_terms(dump); V <- if (vc) s1_vc3w(mm, Dx)[k, k] else NULL
+  list(r = s1_f45(b[k], V, ROLES), d = s1_f45_dcoef(b[k], ROLES)) }
+f45_q <- function(F, tag) { r <- F$r[!axis %in% c("W_curv", "W_surf")]
+  c(setNames(r$est, paste("F45", tag, r$alt, r$axis, r$gap, sep = ".")), setNames(F$d, paste("F45", tag, "dcoef", names(F$d), sep = "."))) }
+f45_pt <- function(F, tag, pre = "") rbind(F$r[!axis %in% c("W_curv", "W_surf"), .(quantity = paste0(pre, paste("F45", tag, alt, axis, gap, sep = ".")), est, se)],
+                                           data.table(quantity = paste0(pre, paste("F45", tag, "dcoef", names(F$d), sep = ".")), est = unname(F$d), se = NA_real_))
+f45_wald <- function(F, tag, pre = "") F$r[axis %in% c("W_curv", "W_surf"), .(quantity = paste0(pre, paste("F45", tag, alt, axis, sep = ".")), stat = est, df = se,
+                                                                              p = pchisq(est, se, lower.tail = FALSE), source = "analytic (three-way clustered)")]
 
 ## ---- 2. monthly stage-2 rows with live sides (as scripts/rebuild_main.R Part B, checked against it on output_test5) ----------------------
 ROS <- as.data.table(readRDS(file.path(BUILD, "s2_rosters_carry.rds"))); DT <- as.data.table(readRDS(file.path(BUILD, "s2_disputes.rds")))
@@ -102,9 +124,13 @@ fit_all <- function(m = NULL, vc = FALSE, start_b = NULL) {
   bbt <- mk_bbar(B$TS, b)
   Mb <- merge(M, bbt, by = "dispnum"); wt <- if (is.null(m)) rep(1, nrow(Mb)) else unname(m[as.character(Mb$dispnum)])
   f2 <- fit_mnl(Mb, DJ, if (is.null(m)) "monthly_point" else "monthly_boot", vc = vc, w = wt, start_b = start_b)
+  ## F-02 / F-04/05: lead_nodrop = the main fit above; side columns refit; a failed side-column fit in a draw leaves only its rows NA
+  f45 <- list(lead_nodrop = list(r = s1_f45(b1[k1], V1, ROLES), d = s1_f45_dcoef(b1[k1], ROLES)))
+  for (cn in names(DSC)) f45[[cn]] <- if (is.null(m)) f45_fit(DSC[[cn]], m, vc) else tryCatch(f45_fit(DSC[[cn]], m, vc), error = function(e) NULL)
+  qf <- unlist(lapply(names(f45), function(cn) if (!is.null(f45[[cn]])) f45_q(f45[[cn]], cn)))
   q1 <- c(setNames(c1$est, paste("S1NF", c1$alt, c1$axis, c1$gap, sep = ".")), setNames(cf$est, paste("S1FE", cf$alt, cf$axis, cf$gap, sep = ".")),
           setNames(cr$est, paste("S1NFR", cr$alt, cr$axis, cr$gap, sep = ".")))
-  list(q = c(q1, f2$b[grepl(":", names(f2$b)) & !grepl("int@mean", names(f2$b))]), c1 = c1, cf = cf, cr = cr, f2 = f2, n_disp2 = uniqueN(Mb$dispnum), n_rows2 = nrow(Mb),
+  list(q = c(q1, qf, f2$b[grepl(":", names(f2$b)) & !grepl("int@mean", names(f2$b))]), c1 = c1, cf = cf, cr = cr, f2 = f2, f45 = f45, n_disp2 = uniqueN(Mb$dispnum), n_rows2 = nrow(Mb),
        n_fe = c(rows = nrow(s1$dd), targets = uniqueN(s1$dd$c2))) }
 
 ## ---- 3b. two-way loop (PI 2026-12-23): stage 1 <-> anticipated joining to a fixed point -----------------------------------------------
@@ -147,17 +173,21 @@ tw_fit <- function(m = NULL, vc = FALSE, start = NULL, start_b = NULL) {
     if (r == TW_MAX) break
     LL <- cf_anticip(f2, GRID, th); prev <- cur; rounds <- r + 1L; start_b <- f2$b }
   ex <- if (length(extra)) c(b1[extra], if (vc) sqrt(diag(V1))[extra] else NULL) else NULL
+  f45 <- list(r = s1_f45(b1[k1], if (vc) V1[k1, k1] else NULL, ROLES), d = s1_f45_dcoef(b1[k1], ROLES))   # F-04/05 rows of the two-way (lead) model
   q <- c(setNames(c1$est, paste("TW:S1NF", c1$alt, c1$axis, c1$gap, sep = ".")), setNames(b1[extra], paste0("TW:S1.", extra)), if (length(bfe)) setNames(bfe, paste0("TW:S1FE.", extra)),
          setNames(cf$est, paste("TW:S1FE", cf$alt, cf$axis, cf$gap, sep = ".")), setNames(cr$est, paste("TW:S1NFR", cr$alt, cr$axis, cr$gap, sep = ".")),
+         setNames(f45_q(f45, "lead"), paste0("TW:", names(f45_q(f45, "lead")))),
          setNames(f2$b[grepl(":", names(f2$b)) & !grepl("int@mean", names(f2$b))], paste0("TW:", names(f2$b)[grepl(":", names(f2$b)) & !grepl("int@mean", names(f2$b))])))
-  list(q = q, c1 = c1, f2 = f2, b1 = b1, V1 = V1, extra = extra, LL = LL, rounds = rounds, converged = conv, bfe = bfe, sfe = sfe, cf = cf, cr = cr) }
+  list(q = q, c1 = c1, f2 = f2, f45 = f45, b1 = b1, V1 = V1, extra = extra, LL = LL, rounds = rounds, converged = conv, bfe = bfe, sfe = sfe, cf = cf, cr = cr) }
 
 ## ---- 4. point fit ------------------------------------------------------------------------------------------------------------------------
 P0 <- fit_all(vc = TRUE)
 se2 <- sqrt(diag(P0$f2$V)); nm2 <- names(P0$f2$b)
 PT <- rbind(P0$c1[, .(quantity = paste("S1NF", alt, axis, gap, sep = "."), est, se)],
             P0$cf[, .(quantity = paste("S1FE", alt, axis, gap, sep = "."), est, se)], P0$cr[, .(quantity = paste("S1NFR", alt, axis, gap, sep = "."), est, se)],
+            rbindlist(lapply(names(P0$f45), function(cn) f45_pt(P0$f45[[cn]], cn))),
             data.table(quantity = nm2, est = unname(P0$f2$b), se = unname(se2[nm2])))
+WALD <- rbindlist(lapply(names(P0$f45), function(cn) f45_wald(P0$f45[[cn]], cn)))
 if (TWOWAY == 1L) {
   T0 <- tw_fit(vc = TRUE)
   if (!T0$converged) { PT[, z := est / se]; fwrite(PT, file.path(OUT, "monthly_main_point.csv"))   # audit A-04: keep the one-way point fit
@@ -167,13 +197,18 @@ if (TWOWAY == 1L) {
               data.table(quantity = paste0("TW:S1.", T0$extra), est = unname(T0$b1[T0$extra]), se = unname(se1t[T0$extra])),
               data.table(quantity = paste0("TW:S1FE.", T0$extra), est = unname(T0$bfe), se = unname(T0$sfe)),   # three-way clustered
               T0$cf[, .(quantity = paste("TW:S1FE", alt, axis, gap, sep = "."), est, se)], T0$cr[, .(quantity = paste("TW:S1NFR", alt, axis, gap, sep = "."), est, se)],
+              f45_pt(T0$f45, "lead", "TW:"),
               data.table(quantity = paste0("TW:", nmt), est = unname(T0$f2$b), se = unname(se2t[nmt])))
+  WALD <- rbind(WALD, f45_wald(T0$f45, "lead", "TW:"))
   say("two-way point: converged in %d rounds | coal-bil M %.2f R %.2f diagonal %.2f | LAz %.2f (%.2f) LBz %.2f (%.2f) | stage-2 bbar A %.2f B %.2f",
       T0$rounds, T0$c1[alt == "coal-bil" & axis == "M", est], T0$c1[alt == "coal-bil" & axis == "R", est], T0$c1[alt == "coal-bil" & axis == "MR", est],
       T0$b1[["LAz"]], se1t[["LAz"]], T0$b1[["LBz"]], se1t[["LBz"]], T0$f2$b[["A:bbar"]], T0$f2$b[["B:bbar"]])
   saveRDS(list(LL = T0$LL, rounds = T0$rounds), file.path(OUT, "twoway_point_anticipation.rds")) }
 PT[, z := est / se]
-fwrite(PT, file.path(OUT, "monthly_main_point.csv"))
+fwrite(PT, file.path(OUT, "monthly_main_point.csv")); fwrite(WALD, file.path(OUT, "monthly_main_f45_wald.csv"))
+say("F-02 / F-04/05 point (coal-bil, analytic): %s", paste(sprintf("%s M %.2f R+1 %.2f diag %.2f dMR %.2f", names(P0$f45),
+    sapply(P0$f45, function(F) F$r[alt == "coal-bil" & axis == "M", est]), sapply(P0$f45, function(F) F$r[alt == "coal-bil" & axis == "R" & gap == 1, est]),
+    sapply(P0$f45, function(F) F$r[alt == "coal-bil" & axis == "MR", est]), sapply(P0$f45, function(F) F$r[alt == "coal-bil" & axis == "int", est])), collapse = " | "))
 say("point: stage 1 coal-bil M %.2f R %.2f diagonal %.2f | stage 2 on %d disputes, %d rows | join target: tie to target %.2f, tie to attacker %.2f, bbar %.2f",
     PT[quantity == "S1NF.coal-bil.M.-1", est], PT[quantity == "S1NF.coal-bil.R.-1", est], PT[quantity == "S1NF.coal-bil.MR.1", est], P0$n_disp2, P0$n_rows2,
     PT[quantity == "B:mean_tie_B", est], PT[quantity == "B:mean_tie_A", est], PT[quantity == "B:bbar", est])
@@ -204,10 +239,11 @@ if (length(todo)) for (st in seq(1, length(todo), by = BLOCK)) {   # G-034: a fi
   if (bad) say("WARNING: %d draw(s) in this block returned no result (worker died, often out of memory: lower --cores); left NA, retried on a rerun", bad)
   saveRDS(list(M = DR, sig = SIG), paste0(DRF, ".tmp")); stopifnot(file.rename(paste0(DRF, ".tmp"), DRF))
   say("bootstrap: %d of %d draws done (%d failed so far)", sum(rowSums(!is.na(DR)) > 0), NB, sum(rowSums(!is.na(DR)) == 0 & seq_len(NB) %in% todo[seq_len(st + length(ii) - 1L)])) }
-one <- !grepl("^TW:", QN); ok <- rowSums(is.na(DR[, one & !grepl("^O:", QN), drop = FALSE])) == 0
+one <- !grepl("^TW:", QN); ok <- rowSums(is.na(DR[, one & !grepl("^O:", QN) & !grepl("^F45\\.", QN), drop = FALSE])) == 0
+for (cn in names(S1_SIDE_COLS)) say("F-02 column %s: %d of %d usable draws fit", cn, sum(ok & is.finite(DR[, paste0("F45.", cn, ".coal-bil.M.-1")])), sum(ok))
 say("bootstrap: %d of %d draws usable (one-way)", sum(ok), NB); if (sum(ok) < 0.9 * NB) stop(sprintf("only %d of %d bootstrap draws usable", sum(ok), NB))
 okT <- rep(TRUE, NB); TWFAIL <- FALSE
-if (TWOWAY == 1L) { okT <- ok & DR[, "TW:converged"] %in% 1 & rowSums(is.na(DR[, grepl("^TW:", QN) & !grepl("^TW:O:", QN), drop = FALSE])) == 0
+if (TWOWAY == 1L) { okT <- ok & DR[, "TW:converged"] %in% 1 & rowSums(is.na(DR[, grepl("^TW:", QN) & !grepl("^TW:O:", QN) & !grepl("^TW:F45\\.", QN), drop = FALSE])) == 0
   fwrite(data.table(draw = seq_len(NB), rounds = DR[, "TW:rounds"], converged = DR[, "TW:converged"], usable = okT), file.path(OUT, "twoway_convergence.csv"))
   say("two-way bootstrap: %d of %d draws converged and usable; rounds median %.0f (max %.0f)", sum(okT), NB, median(DR[okT, "TW:rounds"]), max(DR[okT, "TW:rounds"]))
   TWFAIL <- sum(okT) < 0.9 * NB }   # audit A-04: the one-way table is still written; the run stops after it
@@ -225,6 +261,14 @@ SM <- rbindlist(lapply(QS, function(q) { x <- DR[if (startsWith(q, "TW:")) okT e
   data.table(quantity = q, point = PT[quantity == q, est], analytic_se = PT[quantity == q, se], boot_median = median(x),
              lo95 = unname(quantile(x, .025)), hi95 = unname(quantile(x, .975)), p_boot = p, sig = if (n >= MIN_MARK_DRAWS) mark(p) else "", n_draws = n) }))
 fwrite(SM, file.path(OUT, "monthly_main_table.csv"))
+## F-04/05 joint tests with the draws' covariance: W = d' S^-1 d over the coal - bil differences (surface: 5 terms; curvature: dM2, dR2, dMR)
+bw <- rbindlist(lapply(unique(sub("\\.dcoef\\..*$", "", grep("F45\\.[^.]+\\.dcoef\\.", QS, value = TRUE))), function(pfx) {
+  cols <- paste0(pfx, ".dcoef.coal-bil.", c("dM", "dM2", "dR", "dR2", "dMR")); X <- DR[if (startsWith(pfx, "TW:")) okT else ok, cols, drop = FALSE]
+  X <- X[rowSums(!is.finite(X)) == 0, , drop = FALSE]; d <- PT[match(cols, quantity), est]
+  rbindlist(lapply(list(W_surf = 1:5, W_curv = 3:5), function(ix) { S <- cov(X[, ix, drop = FALSE]); W <- if (nrow(X) < 10L || min(diag(S)) < 1e-12) NA_real_ else drop(t(d[ix]) %*% MASS::ginv(S) %*% d[ix])   # degenerate (few or identical draws): NA
+    data.table(quantity = paste0(pfx, ".coal-bil.", if (length(ix) == 5) "W_surf" else "W_curv"), stat = W, df = length(ix), p = pchisq(W, length(ix), lower.tail = FALSE),
+               source = sprintf("bootstrap covariance (%d draws)", nrow(X))) })) }))
+fwrite(rbind(WALD, bw), file.path(OUT, "monthly_main_f45_wald.csv"))
 print(SM[, .(quantity, point = round(point, 2), lo95 = round(lo95, 2), hi95 = round(hi95, 2), sig)], nrows = 200)
 if (TWFAIL) stop(sprintf("only %d of %d two-way draws converged and usable: table written WITHOUT the two-way rows", sum(okT), NB))
 say("MONTHLY_MAIN_DONE %s (%.1f min)", OUT, as.numeric(difftime(Sys.time(), t0, units = "mins")))
