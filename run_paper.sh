@@ -194,6 +194,9 @@ fi
 ## PI 2026-12-23: TWOWAY=1 (default) adds the two-way anticipation loop (TW:* quantities; R/lib/s2_cf.R), iterated in the point fit and in every
 ## bootstrap draw; the one-way quantities are kept beside it. Needs $O/layers_dy.rds (run_all.sh) and peacesciencer.
 TWOWAY="${TWOWAY:-1}"; [[ "$TWOWAY" == 0 || "$TWOWAY" == 1 ]] || die "TWOWAY must be 0 or 1"
+## memory (cloud test Dec 23): one two-way process peaks at ~7.9 GB and each bootstrap worker adds several GB (2 workers on 15 GB were
+## killed). Step 10 therefore uses CORES_MAIN workers, default min(CORES, 10) with TWOWAY=1 (~10 x 8 GB worst case on a 128 GB Mac).
+CORES_MAIN="${CORES_MAIN:-$([ "$TWOWAY" = 1 ] && [ "$CORES" -gt 10 ] && echo 10 || echo $CORES)}"
 if has 10; then
   [ "$TWOWAY" = 0 ] || [ -s $O/layers_dy.rds ] || die "step 10 (two-way): missing $O/layers_dy.rds (run_all.sh)"
   [ "$MAIN_FRAME" = lead1 ] || die "step 10 needs MAIN_FRAME=lead1"
@@ -203,7 +206,7 @@ if has 10; then
     MMS="$(h R/s2_monthly_main.R) $(h R/lib/s2.R) $(h R/lib/s2_fit.R) $(h R/lib/s2_cell.R) $(h R/lib/sry.R) $(for f in $BDM/*.rds; do h $f; done) $(for f in $S2/edges/edges_book_raw.rds $S2/edges/edges_book_c12.rds; do [ -s $f ] && h $f; done) $(h $DPM) $(h $MAINF) B$B_MAIN TW$TWOWAY $(if [ "$TWOWAY" = 1 ]; then echo "$(h R/lib/s2_cf.R) $(h $O/layers_dy.rds)"; fi)"   # G-035: every build file and the BOOK edge files; two-way inputs
     if [ -s $OM/monthly_main_table.csv ] && fresh $OM/monthly_main_table.csv "$MMS"; then say "monthly main $SM up to date (skipped)"; continue; fi
     runR "point:|monthly rows|monthly ties|bootstrap:|two-way|MONTHLY_MAIN_DONE|Error" R/s2_monthly_main.R --build=$BDM --dump=$DPM --positions=$MAINF --spec="$MAIN_SPEC" \
-      --edges_dir=$S2/edges --out=$OM --B=$B_MAIN --cores=$CORES --twoway=$TWOWAY --layers=$O/layers_dy.rds || die "monthly main $SM failed"
+      --edges_dir=$S2/edges --out=$OM --B=$B_MAIN --cores=$CORES_MAIN --twoway=$TWOWAY --layers=$O/layers_dy.rds || die "monthly main $SM failed"
     stamp $OM/monthly_main_table.csv "$MMS"
   done
   say "10 main two-stage model (monthly stage 2, two-way $TWOWAY) done ($PP/monthly_main)"
