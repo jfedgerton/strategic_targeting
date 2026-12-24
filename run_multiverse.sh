@@ -21,6 +21,12 @@
 ## Steps (each resumable): 1 variant dumps; 2 sweeps; 3 directional-consistency summary (R/consistency.R);
 ##   4 A_lead1_2way (PI 2026-12-23): the two-way anticipation loop (R/s2_monthly_main.R --twoway=1, point fits) on the lead1 frame for the two
 ##     named measures x every window x {fmid, mid}; MV_TW_PAR cells at a time (default 4; ~6-8 GB each). Summary: $MV/summary/twoway_named.csv
+##     (MV_TW_FRAME=A_lead1n, the default since PI 2026-12-23: folder twoway_lead1n, summary twoway_lead1n_named.csv)
+##   5 staying-out cells (PI 2026-12-23): R/s1_dyads.R once, then R/s1_stayout.R on the lead1n frame for every measure x window x sample
+##     (25% sampling; named measures also 10% and 50%); MV_SO_PAR cells at a time (default 12). Summary: $MV/summary/stayout_all.csv
+##   Steps run in the order 1, 2, 4, 5, 3: the consistency summary reads every other step's cells.
+## PI 2026-12-23 lead1n models: A_lead1n (main frame: whoever started the war, co-starters each 1/n; all measures), A_lead1n_avg (co-starter
+##   average) and A_lead1n_rand (one co-starter per dispute, MV_TIE_SEEDS draws, default 123-132), both on the named measures.
 ## Mechanics check: OUT=output_test WINDOWS="0 1" MV_MAX_CELLS=2 MV_POS="positions_core_BOOKraw_ptadesta.rds,positions_core_Graw.rds" ./run_multiverse.sh
 ## Usage: OUT=output_v5 ./run_multiverse.sh        (optional: MV_STEPS="1 2 3", MV_MODELS="A A_lead1 B C A_dispwt B_dispwt C_dispwt A_dropcoal B_dropcoal C_dropcoal A_leadonly A_leadentry", MV_WINDOWS="0 1 2 3 4 5 6", MV_MAX_CELLS=0)
 set -euo pipefail
@@ -102,13 +108,6 @@ if has 2; then
   say "2 sweeps done"
 fi
 
-## ---- 3. directional-consistency summary ----
-if has 3; then
-  ST="complete"; [ -n "$GAPS" ] && ST="incomplete"   # GPT G-028: a summary of a sweep with gaps is marked provisional
-  runR "CONSISTENCY_DONE|consistent|INCOMPLETE|Error" R/consistency.R --status=$ST --sweep_root=$MV/sweep --directions=docs/consistency_directions.md --main_spec="$MAIN_SPEC" \
-    --hyper_spec='Graw_hyper_book|igo+def+off+dca+pta|pr' --out=$MV/summary || die "consistency summary failed"
-  say "3 consistency summary done"
-fi
 ## ---- 4. A_lead1_2way: two-way anticipation loop, named measures (PI 2026-12-23) ----
 if has 4; then
   [ -s $O/layers_dy.rds ] || die "step 4: missing $O/layers_dy.rds (run_all.sh)"
@@ -137,5 +136,47 @@ if has 4; then
     fwrite(X, file.path(d, "..", "summary", paste0(basename(d), "_named.csv"))); cat("TWOWAY_SUMMARY", length(fs), "cells\n")' $TWD || die "two-way summary failed"
   [ -n "$TWFAIL" ] && GAPS="$GAPS twoway:$TWFAIL"
   say "4 ${TWF}_2way done ($TWD; summary $MV/summary/$(basename $TWD)_named.csv)"
+fi
+## ---- 5. staying-out cells (PI 2026-12-23): stage 1 with "no attack" as the reference (R/s1_stayout.R) on the lead1n frame, every measure x
+## window x sample, point fits at 25% sampling (seed 123); the two named measures also at 10% and 50%. The dyad-year file is built first (R/s1_dyads.R).
+if has 5; then
+  SOD=$MV/stayout; mkdir -p $SOD; PAR5="${MV_SO_PAR:-12}"; SOFAIL=""
+  DYF=$SOD/DY.rds; DST="$(h R/s1_dyads.R) $(Rscript -e 'cat(as.character(packageVersion("peacesciencer")))' 2>/dev/null)"
+  if ! { [ -s $DYF ] && fresh $DYF "$DST"; }; then runR "directed dyad-years|S1_DYADS_DONE|Error" R/s1_dyads.R --out=$DYF.tmp.rds || die "dyad-year build failed"; mv $DYF.tmp.rds $DYF; stamp $DYF "$DST"; fi
+  so_cell() { local W=$1 SM=$2 PF=$3 SP=$4 RATE=$5; local DP; DP=$(model_dump A_lead1n $W $SM); local BD=$S2/builds/w${W}_${SM}
+    local TAG; TAG=$(printf "%s" "$SP" | shasum -a 256 | cut -c1-12); local OD=$SOD/w${W}_${SM}/r${RATE}/$(basename $PF .rds)/$TAG
+    local S="$(h R/s1_stayout.R) $(for f in R/lib/s2.R R/lib/s2_fit.R R/lib/sry.R R/lib/s2_cell.R; do h $f; done) $(h $DP) $(h $PF) $(h $DYF) $(h $BD/s2_meta.rds) $SP $RATE"
+    if [ -e $OD.ok ] && fresh $OD/s1_stayout_f45.csv "$S"; then return 0; fi
+    rm -f $OD.ok $OD.err; mkdir -p $OD; printf "%s\n" "$SP" > $OD/spec.txt
+    R_DATATABLE_NUM_THREADS=1 Rscript R/s1_stayout.R --dump=$DP --positions=$PF --spec="$SP" --build=$BD --dyads=$DYF --out=$OD --none_rate=$RATE --seed=123 > $OD/run.log 2>&1 || { tail -5 $OD/run.log > $OD.err; return 1; }
+    stamp $OD/s1_stayout_f45.csv "$S"; touch $OD.ok; }
+  for W in $MVW; do for SM in fmid mid; do
+    DP=$(model_dump A_lead1n $W $SM); [ -s $DP ] || die "step 5: missing lead1n dump $DP (step 1 with an A_lead1n model)"
+    for PF in $(echo $ALLPOS | tr "," " "); do
+      for SP in $(Rscript -e 'cat(colnames(readRDS(commandArgs(TRUE)[1])$R), sep = "\n")' $PF | tr " " "~"); do
+        SP=${SP//"~"/" "}; RATES="0.25"; [[ ";$NAMED;" == *";$SP;"* ]] && RATES="0.25 0.1 0.5"
+        for RT in $RATES; do
+          while [ "$(jobs -rp | wc -l | tr -d ' ')" -ge "$PAR5" ]; do sleep 2; done
+          ( so_cell $W $SM $PF "$SP" $RT ) &
+        done
+      done
+    done
+  done; done; wait
+  NF=$(find $SOD -name "*.err" | wc -l | tr -d ' '); [ "$NF" -gt 0 ] && { say "WARNING: $NF staying-out cells failed (see $SOD/**/*.err; rerun to retry)"; SOFAIL=" stayout:$NF"; }
+  runR "STAYOUT_SUMMARY|Error" -e 'library(data.table); d <- commandArgs(TRUE)[1]; fs <- list.files(d, "^s1_stayout_f45.csv$", recursive = TRUE, full.names = TRUE)
+    fs <- fs[file.exists(paste0(dirname(fs), ".ok"))]
+    X <- rbindlist(lapply(fs, function(f) { p <- strsplit(sub(paste0("^", d, "/"), "", dirname(f)), "/")[[1]]; m <- regmatches(p[1], regexec("^w([0-9]+)_(fmid|mid)$", p[1]))[[1]]
+      cbind(fread(f), window = as.integer(m[2]), sample = m[3], none_rate = as.numeric(sub("^r", "", p[2])), positions = p[3], spec_id = readLines(file.path(dirname(f), "spec.txt"))) }))
+    fwrite(X, file.path(d, "..", "summary", "stayout_all.csv")); cat("STAYOUT_SUMMARY", length(fs), "cells\n")' $SOD || die "staying-out summary failed"
+  GAPS="$GAPS$SOFAIL"
+  say "5 staying-out cells done ($SOD; summary $MV/summary/stayout_all.csv)"
+fi
+## step 3 runs last so that it reads every step's cells (PI 2026-12-23)
+## ---- 3. directional-consistency summary ----
+if has 3; then
+  ST="complete"; [ -n "$GAPS" ] && ST="incomplete"   # GPT G-028: a summary of a sweep with gaps is marked provisional
+  runR "CONSISTENCY_DONE|consistent|INCOMPLETE|Error" R/consistency.R --status=$ST --sweep_root=$MV/sweep --directions=docs/consistency_directions.md --main_spec="$MAIN_SPEC" \
+    --hyper_spec='Graw_hyper_book|igo+def+off+dca+pta|pr' --stayout=$MV/summary/stayout_all.csv --out=$MV/summary || die "consistency summary failed"
+  say "3 consistency summary done"
 fi
 [ -z "$GAPS" ] && say "MULTIVERSE_DONE" || { say "MULTIVERSE_DONE_WITH_GAPS:$GAPS (rerun the same command to retry)"; exit 3; }

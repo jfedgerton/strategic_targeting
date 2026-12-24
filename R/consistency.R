@@ -8,12 +8,16 @@
 ## Significance uses the cells' analytic (two-way clustered) SEs; the bootstrap is reported separately for the named cells.
 ## Outputs (--out): consistency_cells.csv (one row per cell x hypothesis x estimation), consistency_by_hypothesis.csv / .tex,
 ##   consistency_flips.csv (predicted-sign share by dimension), consistency_named.csv (main and IGO-hyperedge measures), fig_speccurve.pdf
-## Usage: Rscript R/consistency.R --sweep_root=DIR --directions=docs/consistency_directions.md --main_spec=ID --hyper_spec=ID [--status=complete|incomplete] --out=DIR
+## PI 2026-12-23 surface block (consistency_surface.csv / .tex): coalition minus lone in the between-target stage 1 (S1NF; S1NFW for the Wald
+##   test) and in the staying-out model (--stayout = run_multiverse.sh step 5's stayout_all.csv): share of cells significant with the main model's
+##   sign for the material contrast (M, gap -1, > 0), the diagonal (MR, gap 1, > 0), the interaction difference (int, < 0) and the curvature
+##   test (W_curv, chi2 p < .05). Tie-rule seeds pool into one family (A_lead1n_rand); staying-out cells form one family per sampling rate.
+## Usage: Rscript R/consistency.R --sweep_root=DIR --directions=docs/consistency_directions.md --main_spec=ID --hyper_spec=ID [--status=complete|incomplete] [--stayout=CSV] --out=DIR
 suppressPackageStartupMessages({ library(data.table); library(ggplot2) })
 args <- commandArgs(trailingOnly = TRUE)
 opt <- function(name, default = NULL) { a <- grep(paste0("^--", name, "="), args, value = TRUE); if (length(a)) sub(paste0("^--", name, "="), "", a) else default }
 STATUS <- opt("status", "complete"); stopifnot(STATUS %in% c("complete", "incomplete"))   # GPT G-028
-ROOT <- opt("sweep_root"); DIRF <- opt("directions"); MAINS <- opt("main_spec"); HYPS <- opt("hyper_spec"); OUT <- opt("out")
+SOF <- opt("stayout"); ROOT <- opt("sweep_root"); DIRF <- opt("directions"); MAINS <- opt("main_spec"); HYPS <- opt("hyper_spec"); OUT <- opt("out")
 stopifnot(!is.null(ROOT), dir.exists(ROOT), !is.null(OUT), file.exists(DIRF), !is.null(MAINS), !is.null(HYPS))
 dir.create(OUT, showWarnings = FALSE, recursive = TRUE)
 set.seed(123)
@@ -113,6 +117,30 @@ g <- ggplot(P, aes(rk, est, colour = family, shape = frame)) + geom_hline(yinter
   labs(x = "Specification (ranked within model)", y = "Point estimate", colour = "Model", shape = "Frame") +
   theme_bw(base_size = 8) + theme(legend.position = "bottom", strip.text = element_text(size = 7))
 ggsave(file.path(OUT, "fig_speccurve.pdf"), g, width = 10, height = 8)
+
+## ---- surface block (PI 2026-12-23) ----
+SURF <- data.table(quantity = c("material (stronger target)", "diagonal (stronger and less central)", "interaction difference", "curvature test"),
+                   stage = c("S1NF", "S1NF", "S1NF", "S1NFW"), axis = c("M", "MR", "int", "W_curv"), gap = c(-1, 1, NA, NA), sign = c(1, 1, -1, NA))
+fam <- function(m) sub("_s[0-9]+$", "", m)
+sv <- function(X, src) rbindlist(lapply(seq_len(nrow(SURF)), function(i) { q <- SURF[i]
+  x <- X[stage == q$stage & alt == "coal-bil" & axis == q$axis & (is.na(q$gap) | gap == q$gap) & is.finite(est) & is.finite(se)]
+  if (!nrow(x)) return(NULL)
+  x[, sig := if (is.na(q$sign)) pchisq(est, se, lower.tail = FALSE) < 0.05 else abs(est / se) > 1.96 & sign(est) == q$sign]
+  x[, wrong := if (is.na(q$sign)) FALSE else abs(est / se) > 1.96 & sign(est) != q$sign]
+  x[, .(source = src, quantity = q$quantity, n_cells = .N, share_sig_main_sign = mean(sig), share_sig_opposite = mean(wrong), median_est = median(est)), by = family] }))
+CS <- C[grepl("lead1n", model)][, family := fam(model)]
+SU <- sv(CS, "between targets (S1NF)")
+if (!is.null(SOF) && file.exists(SOF)) { SO <- fread(SOF); SO[, `:=`(stage = fifelse(axis %in% c("W_curv", "W_surf"), "S1NFW", "S1NF"), family = paste0("stayout_r", none_rate))]
+  SU <- rbind(SU, sv(SO, "staying out")) } else cat("no staying-out summary given (--stayout): surface block has the sweep cells only\n")
+if (!is.null(SU) && nrow(SU)) { SU[, sweep_status := STATUS]; fwrite(SU, file.path(OUT, "consistency_surface.csv"))
+  st <- dcast(SU[, .(row = paste(source, family, sep = ": "), quantity, cell = sprintf("%.2f (%d)", share_sig_main_sign, n_cells))], row ~ quantity, value.var = "cell", fill = "--")
+  qn <- setdiff(names(st), "row")
+  writeLines(c("\\begin{table}[!htbp]\\centering\\small", "\\caption{Coalition minus lone attack surfaces across the multiverse}\\label{tab:consistency_surface}",
+    paste0("\\begin{tabular}{l", strrep("c", length(qn)), "}"), "\\hline", paste0("Model family & ", paste(qn, collapse = " & "), " \\\\"), "\\hline",
+    apply(st, 1, function(r) paste0(gsub("_", "\\\\_", r[["row"]]), " & ", paste(r[qn], collapse = " & "), " \\\\")), "\\hline",
+    paste0("\\multicolumn{", 1 + length(qn), "}{p{0.95\\linewidth}}{\\footnotesize Share of cells significant with the main model's sign (number of cells in parentheses). Contrasts: clustered SEs, $|z| > 1.96$; curvature: Wald $\\chi^2_3$, $p < .05$.}\\\\"),
+    "\\end{tabular}", "\\end{table}"), file.path(OUT, "consistency_surface.tex"))
+  cat("surface block:\n"); print(SU[, .(source, family, quantity, n_cells, share = round(share_sig_main_sign, 2))]) } else cat("no lead1n cells: surface block skipped\n")
 
 cat(sprintf("hypotheses x models x estimations: %d; directionally consistent: %d\n", nrow(BY), sum(BY$consistent)))
 print(BY[, .(hyp, model, estimation, n_specs, share_right_sign = round(share_right_sign, 2), share_sig_right = round(share_sig_right, 2), share_sig_wrong = round(share_sig_wrong, 2))])
