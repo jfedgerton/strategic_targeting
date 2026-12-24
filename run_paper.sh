@@ -215,7 +215,9 @@ if has 10; then
   ## PI 2026-12-24: staying-out model (R/s1_stayout.R) on the main frame and measure. Main: unit weights with the dispute x state bootstrap
   ## (B_SO draws, default 1000, seed 123); beside it the 1/n point fit. The no-war sample excludes the per-event onset dump's state-years.
   if [ "$MAIN_FRAME" = lead1n ]; then
-    B_SO="${B_SO:-0}"   # PI 2026-12-24: no staying-out bootstrap by default (three-way SEs are the main inference); B_SO=1000 runs it; DYF=$PP/stayout/DY.rds; mkdir -p $PP/stayout
+    ## PI 2026-12-24: no staying-out bootstrap by default (three-way SEs are the main inference); B_SO=1000 runs it (GPT G-046: this comment
+    ## had swallowed the DYF assignment)
+    B_SO="${B_SO:-0}"; DYF=$PP/stayout/DY.rds; mkdir -p $PP/stayout
     DST="$(h R/s1_dyads.R) $(Rscript -e 'cat(as.character(packageVersion("peacesciencer")))')" || die "step 10: peacesciencer not available"
     if ! { [ -s $DYF ] && fresh $DYF "$DST"; }; then runR "directed dyad-years|eligible|S1_DYADS_DONE|Error" R/s1_dyads.R --out=$DYF.tmp.rds || die "dyad-year build failed"; mv $DYF.tmp.rds $DYF; stamp $DYF "$DST"; fi
     for SM in fmid mid; do

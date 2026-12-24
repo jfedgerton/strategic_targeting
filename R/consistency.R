@@ -133,7 +133,9 @@ score1 <- function(x, q, se_col, p_col = NULL) {
   x }
 SB <- list()
 L1 <- C[(grepl("^A_lead1n", model) | model == "A_leadseq") & alt == "coal-bil"]
-if (!is.null(MANF)) { MN <- fread(MANF, header = FALSE, col.names = c("model_raw", "window", "sample"), sep = "\t")   # GPT G-044: only the folders the current settings imply
+## GPT G-044: only the folders the current settings imply; G-047: an empty manifest (no lead1n / leadseq model requested) means no such cells
+if (!is.null(MANF) && file.exists(MANF) && file.size(MANF) == 0) { L1 <- L1[0]; cat("MANIFEST: no lead1n / leadseq models requested; surface block skipped for them\n") }
+if (!is.null(MANF) && file.exists(MANF) && file.size(MANF) > 0) { MN <- fread(MANF, header = FALSE, col.names = c("model_raw", "window", "sample"), sep = "\t", colClasses = c("character", "integer", "character"))
   n0 <- uniqueN(L1[, .(model_raw, window, sample)]); L1 <- L1[MN, on = .(model_raw, window, sample), nomatch = NULL]
   got <- unique(L1[, .(model_raw, window, sample)]); miss <- MN[!got, on = .(model_raw, window, sample)]
   cat(sprintf("MANIFEST: %d lead1n folders expected, %d found, %d folders outside the manifest left out\n", nrow(MN), nrow(got), n0 - nrow(got)))
