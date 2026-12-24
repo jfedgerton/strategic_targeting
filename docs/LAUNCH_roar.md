@@ -61,6 +61,7 @@ The gather job also reports task times and memory, which size the full run.
 ```bash
 MV=output_full/multiverse_roar
 OUT=output_full MV_DIR=$MV MV_MODELS="A A_lead1 B C A_dispwt B_dispwt C_dispwt A_dropcoal B_dropcoal C_dropcoal A_leadonly A_leadentry A_leadseq A_lead1n A_lead1n_dec A_lead1n_one" sbatch --export=ALL roar/mv_setup.sbatch
+# WAIT until the setup job has finished with MV_SETUP_DONE in roar_logs/mv_setup_<id>.out (GPT G-063): the task builder needs its dumps and dyad file
 OUT=output_full MV_DIR=$MV bash roar/mv_tasks.sh      # prints the counts and the estimate
 sbatch --export=ALL,TASKS=$MV/roar/tasks_sweep.tsv --array=1-<N_sweep>%100 roar/mv_array.sbatch
 sbatch --export=ALL,TASKS=$MV/roar/tasks_so.tsv --array=1-<N_so>%100 roar/mv_array.sbatch
@@ -68,4 +69,4 @@ sbatch --export=ALL,TASKS=$MV/roar/tasks_tw.tsv --array=1-<N_tw>%20 --mem=16G --
 sbatch --export=ALL,MV=$MV --dependency=afterany:<ids> roar/mv_gather.sbatch
 ```
 
-Reruns are safe. Resubmit only the failed array indices (from the census), with `--array=<i>,<j>,...`. A task OK at the current commit is skipped. Pull new code only when no job of this run is running, because bash and Rscript read their scripts as they go.
+Reruns are safe. Resubmit only the failed array indices (from the census), with `--array=<i>,<j>,...`. A task is skipped only when its status records the same fingerprint (command, code and inputs). After any code change, rebuild the lists with `roar/mv_tasks.sh`; `mv_run.sh` refuses to run a list built from other code. The gather job summarizes only this run's listed, successful tasks. Pull new code only when no job of this run is running, because bash and Rscript read their scripts as they go.

@@ -5,7 +5,7 @@
 ##   tasks_sweep.tsv   one task per (model configuration, window, sample, positions file, chunk of MV_CHUNK measures): R/s2_05_sweep.R --cores=1
 ##   tasks_so.tsv      one task per (window, sample, positions file, staying-out configuration, chunk of MV_SO_CHUNK measures): R/s1_stayout.R, one call per measure
 ##   tasks_tw.tsv      one task per (window, sample, named measure): R/s2_monthly_main.R --twoway=1 (heavier: separate array, more memory)
-## Each line: key <TAB> kind <TAB> command. The key names the task's own output folder, so a regenerated list keeps finished tasks finished.
+## Each line: key <TAB> kind <TAB> command <TAB> fingerprint (GPT G-059). The key names the task's own output folder, so a regenerated list keeps finished tasks finished.
 ## Usage: OUT=output_full bash roar/mv_tasks.sh
 ##        mechanics check: OUT=output_full MV_DIR=output_full/multiverse_roarcheck MV_CHECK=1 bash roar/mv_tasks.sh
 ## Options: MV_MODELS, MV_WINDOWS (default config.sh WINDOWS), MV_CHUNK (8), MV_SO_CHUNK (8), MV_POS (restrict positions files, as run_multiverse.sh),
@@ -30,6 +30,16 @@ RS="${RSCRIPT:-Rscript}"
 specs_of() { $RS -e 'cat(colnames(readRDS(commandArgs(TRUE)[1])$R), sep = "\n")' "$1"; }
 ## shell-quote one argument
 q() { printf "%q" "$1"; }
+## GPT G-059: content fingerprints. code_hash = every R, shell and config file the tasks run; hin = hash of an input file, or of every file in an
+## input folder (cached). Each task's fingerprint (4th column) = its command + the code hash + its inputs' hashes; mv_run.sh reruns a task unless
+## its status records the same fingerprint.
+code_hash() { cat $(ls R/*.R R/lib/*.R mv_lib.sh config.sh roar/*.sh roar/*.R | sort) | sha256sum | cut -c1-16; }
+CODEH=$(code_hash)
+declare -A HC
+## hashes are cached in HC; fp sets FPV (no command substitution, so the cache persists across tasks)
+hin() { local f=$1; if [ -z "${HC[$f]:-}" ]; then
+  if [ -d "$f" ]; then HC[$f]=$(find -L "$f" -type f | LC_ALL=C sort | xargs sha256sum | cut -c1-64 | sha256sum | cut -c1-16); else HC[$f]=$(sha256sum "$f" | cut -c1-16); fi; fi; }
+fp() { local cmd=$1; shift; local x="$cmd $CODEH"; for f in "$@"; do hin "$f"; x="$x ${HC[$f]}"; done; FPV=$(printf "%s" "$x" | sha256sum | cut -c1-16); }
 TS=$RQ/tasks_sweep.tsv.tmp; TO=$RQ/tasks_so.tsv.tmp; TT=$RQ/tasks_tw.tsv.tmp; : > $TS; : > $TO; : > $TT
 declare -a PFS; IFS=, read -r -a PFS <<< "$ALLPOS"
 ## measures per positions file, listed once
@@ -54,9 +64,9 @@ for M in $MODELS; do for W in $MVW; do for SM in fmid mid; do
       [ $ALLM = 1 ] || { K=(); for s in "${SPL[@]}"; do in_named "$s" && K+=("$s"); done; SPL=("${K[@]+"${K[@]}"}"); }
       [ ${#SPL[@]} -gt 0 ] || continue
       for ((i = 0; i < ${#SPL[@]}; i += CH)); do
-        CHK=$(IFS=';'; echo "${SPL[*]:i:CH}"); KEY="sweep/${OUTM}/w${W}_${SM}/$(basename $PF .rds)_c$(printf %03d $((i / CH + 1)))"
+        CHK=$(IFS=';'; echo "${SPL[*]:i:CH}"); KEY="sweep/${OUTM}/w${W}_${SM}/$(basename $PF .rds)_n${CH}_c$(printf %03d $((i / CH + 1)))"   # G-059: chunk size in the key
         CMD="$RS R/s2_05_sweep.R --build=$BLD --dump=$DP --edges_dir=$S2/edges --out=$MV/$KEY --positions=$PF --design=$DES --s2alone=$S2A --cores=1 --specs=$(q "$CHK") $TIEARG"
-        printf "%s\tsweep\t%s\n" "$KEY" "$CMD" >> $TS
+        fp "$CMD" $BLD $DP $PF $S2/edges; printf "%s\tsweep\t%s\t%s\n" "$KEY" "$CMD" "$FPV" >> $TS
       done
     done
   done
@@ -78,9 +88,10 @@ for W in $MVW; do for SM in fmid mid; do
       DP=$(so_dump "$CF" $W $SM); [ -s $DP ] || die "missing staying-out dump $DP (setup job)"
       A=$(so_args "$CF"); CN=$(so_cn "$CF"); TIER=$(so_tier "$CF")
       for ((i = 0; i < ${#SEL[@]}; i += CHS)); do
-        KEY="stayout/w${W}_${SM}/$CN/$(basename $PF .rds)_c$(printf %03d $((i / CHS + 1)))"; CMD="bash roar/mv_so_cells.sh $(q "$TIER") $DP $PF $BD $DYF $EX $(q "$A") $MV/$KEY"
+        KEY="stayout/w${W}_${SM}/$CN/$(basename $PF .rds)_n${CHS}_c$(printf %03d $((i / CHS + 1)))"
+        CMD="bash roar/mv_so_cells.sh $(q "$TIER") $DP $PF $BD $DYF $EX $(q "$A") $MV/$KEY"
         for s in "${SEL[@]:i:CHS}"; do CMD="$CMD $(q "$s")"; done
-        printf "%s\tstayout\t%s\n" "$KEY" "$CMD" >> $TO
+        fp "$CMD" $DP $PF $BD $DYF $EX; printf "%s\tstayout\t%s\t%s\n" "$KEY" "$CMD" "$FPV" >> $TO
       done
     done
   done
@@ -98,7 +109,7 @@ for W in $MVW; do for SM in fmid mid; do
     B0=${SP%%|*}; if [[ $B0 == G* ]]; then PF=$POSD/positions_core_${B0%%_*}.rds; else PF=$POSD/positions_core_${B0}.rds; fi
     KEY="twoway_lead1n/${TAG}_w${W}_${SM}"
     CMD="$RS R/s2_monthly_main.R --build=$BD --dump=$DP --positions=$PF --spec=$(q "$SP") --edges_dir=$S2/edges --out=$MV/$KEY --B=0 --cores=1 --twoway=1 --layers=$O/layers_dy.rds"
-    printf "%s\ttwoway\t%s\n" "$KEY" "$CMD" >> $TT
+    fp "$CMD" $BD $DP $PF $S2/edges $O/layers_dy.rds; printf "%s\ttwoway\t%s\t%s\n" "$KEY" "$CMD" "$FPV" >> $TT
   done
 done; done
 
@@ -108,11 +119,11 @@ MAN=$RQ/lead1n_manifest.txt; : > $MAN
 for M in $MODELS; do [[ $M == A_lead1n* || $M == A_leadseq ]] || continue; for CF in $(lead1n_cfgs $M); do OM=$(lead1n_outm $M "$CF")
   [ "$CHECK" = 1 ] && ! cut -f1 $RQ/tasks_sweep.tsv | grep -q "^sweep/$OM/" && continue   # mechanics check: only the folders it runs
   for W in $MVW; do for SM in fmid mid; do [ "$CHECK" = 1 ] && [ $SM = mid ] && continue; printf "%s\t%s\t%s\n" "$OM" "$W" "$SM" >> $MAN; done; done; done; done
-git rev-parse --short HEAD > $RQ/commit.txt
+git rev-parse --short HEAD > $RQ/commit.txt; echo $CODEH > $RQ/code_hash.txt
 NS=$(wc -l < $RQ/tasks_sweep.tsv | tr -d ' '); NO=$(wc -l < $RQ/tasks_so.tsv | tr -d ' '); NT=$(wc -l < $RQ/tasks_tw.tsv | tr -d ' ')
 NSC=$(cut -f3 $RQ/tasks_sweep.tsv | grep -o -- "--specs=[^ ]*" | tr -cd ';\n' | awk '{n += length($0) + 1} END {print n + 0}')
 ## cost (cloud dry run, Dec 24: 3.4 min per sweep measure, about 1.5 min per staying-out measure; two-way 45 min is a guess): replace with the Roar check timings
-echo "tasks: sweep $NS (about $NSC measure cells), staying out $NO, two-way $NT | commit $(cat $RQ/commit.txt) | lists in $RQ"
+echo "tasks: sweep $NS (about $NSC measure cells), staying out $NO, two-way $NT | commit $(cat $RQ/commit.txt), code $CODEH | lists in $RQ"
 awk -v a="$NSC" -v b="$(cut -f3 $RQ/tasks_so.tsv | awk '{print NF - 9}' | paste -sd+ - | bc 2>/dev/null || echo 0)" -v c="$NT" \
   'BEGIN { h = (a * 3.4 + b * 1.5 + c * 45) / 60; printf "estimated CPU-hours: %.0f (sweep %.0f, staying out %.0f, two-way %.0f); on 100 open cores about %.1f h wall\n", h, a*3.4/60, b*1.5/60, c*45/60, h / 100 }'
 echo "MV_TASKS_DONE"
