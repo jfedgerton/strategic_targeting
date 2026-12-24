@@ -8,7 +8,7 @@
 ##          [--validation=measure_validation.csv --set=all|plausible] [--chunk=50] [--cores=4] [--max_cells=0]
 suppressPackageStartupMessages({ library(data.table); library(parallel) })
 this_file <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[1]); RD <- dirname(normalizePath(this_file))
-for (f in c("s2.R", "s2_fit.R", "sry.R", "s2_cell.R", "s2_pairwise.R", "grid.R")) source(file.path(RD, "lib", f))
+for (f in c("s2.R", "s2_fit.R", "sry.R", "s2_cell.R", "s2_pairwise.R", "s2_positions.R", "grid.R")) source(file.path(RD, "lib", f))
 args <- commandArgs(trailingOnly = TRUE)
 opt <- function(name, default = NULL) { a <- grep(paste0("^--", name, "="), args, value = TRUE); if (length(a)) sub(paste0("^--", name, "="), "", a) else default }
 known <- c("build", "dump", "edges_dir", "out", "positions", "validation", "set", "chunk", "cores", "max_cells", "design", "s2alone", "specs", "tie", "tie_seed", "costart_weight", "drop_disp", "controls", "gaps", "rivalry")
@@ -65,6 +65,10 @@ one_cell <- function(spec, R, key, arm) {
     DS2 <- if (DESIGN == "C") S2_DESIGN_C else S2_REF_DESIGN
     MD <- s2_monthly_design(B, X, E, same_measure = identical(B$meta$poscol, spec), design = DS2)
     o <- joint_fe_cell(D, dump, X, B$TS, design = DS2, s2alone = S2ALONE, MD = MD)
+    ## PI 2026-12-24: realized positions in every cell (R/lib/s2_positions.R): each role's chosen opponent relative to its options (rank) and in
+    ## absolute terms; stages POS (per role) and POSP (per pair; ranks for coal-bil only). Unweighted; same code as R/paper_positions.R.
+    PS1 <- pos_stage1(D, B$SI$sM, dump$roles); PS2 <- pos_stage2(MD$M, B$SI$sM, OD_POS)
+    o <- rbind(o, pos_summary(rbind(PS1[, .(role, dM, dR, pM, pR, ratio)], PS2[, .(role, dM, dR, pM, pR, ratio)])), fill = TRUE)
     o[, `:=`(status = "OK", s2_rows_dropped = ndr, s2_disp_dropped_variant = nd, s2_disp_no_primary_gap = nc, msg = "")]
     o[, `:=`(tie = if (TIE == "rand") paste0("rand", TIE_SEED) else TIE, costart_weight = CSW, drop_disp = if (length(DROPX)) paste(DROPX, collapse = ",") else "none", controls = CTRL, gaps = GAPS, rivalry = RIV)]; o
   }, error = function(e) data.table(stage = NA_character_, alt = NA_character_, axis = NA_character_, gap = NA_real_, est = NA_real_, se = NA_real_,
@@ -74,6 +78,7 @@ one_cell <- function(spec, R, key, arm) {
 }
 
 invisible(s2_monthly_inputs(B))   # the build's monthly files, read once before forking (PI 2026-12-24)
+OD_POS <- pos_onset_dates()   # MID onset dates for the joiners' option sets, read once before forking
 n_done <- 0L
 for (pf in POSF) {
   arm <- arm_of(pf); pz <- readRDS(pf); key <- as.data.table(pz$key); specs <- colnames(pz$R)

@@ -11,7 +11,7 @@
 ## Usage: Rscript R/paper_positions.R --dump=FILE --positions=FILE --spec=ID --s2=<monthly main out with s2_design_gaps.rds> --out=DIR
 suppressPackageStartupMessages({ library(data.table); library(peacesciencer) })
 this_file <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[1]); RD <- dirname(normalizePath(this_file))
-for (f in c("s2.R", "s2_fit.R", "sry.R", "s2_cell.R")) source(file.path(RD, "lib", f))
+for (f in c("s2.R", "s2_fit.R", "sry.R", "s2_cell.R", "s2_positions.R")) source(file.path(RD, "lib", f))
 args <- commandArgs(trailingOnly = TRUE)
 opt <- function(name, default = NULL) { a <- grep(paste0("^--", name, "="), args, value = TRUE); if (length(a)) sub(paste0("^--", name, "="), "", a) else default }
 DUMPF <- opt("dump"); POSF <- opt("positions"); SPEC <- opt("spec"); S2D <- opt("s2"); OUT <- opt("out")
@@ -25,41 +25,19 @@ stopifnot(is.finite(S_M), abs(S_M - 3.2682) < 1e-3)
 g <- as.data.table(gml_dirdisp)
 GP <- unique(rbind(g[, .(dispnum, ccode = ccode1, rev = revstate1, rt = revtype11)], g[, .(dispnum, ccode = ccode2, rev = revstate2, rt = revtype21)]))
 GP <- GP[, .(terr = as.integer(any(rev == 1 & rt == 1, na.rm = TRUE))), by = .(dispnum, ccode)]
-S1 <- D[, { k <- which(chosen == 1L); stopifnot(length(k) == 1L)
-  .(disp = disp[k], c1 = c1[k], type = type[k], dM = dM[k], dR = dR[k], pM = mean(dM[-k] > dM[k]), pR = mean(dR[-k] > dR[k]), nopt = .N) }, by = ev_id]
+S1 <- pos_stage1(D, S_M, dump$roles)   # R/lib/s2_positions.R (shared with the multiverse cells)
 S1 <- merge(S1, GP[, .(disp = dispnum, c1 = ccode, terr)], by = c("disp", "c1"), all.x = TRUE); S1[is.na(terr), terr := 0L]
 stopifnot(nrow(S1) == D[chosen == 1L, .N])
-S1[, `:=`(role = ifelse(type == 1L, "coal", "bil"), ratio = exp(dM * S_M))]
 ## the war's goal for stage 2: territorial when any of its stage-1 originators made a territorial claim
 WG <- S1[, .(terr_war = as.integer(any(terr == 1L))), by = .(dispnum = disp)]
 
 ## ---- 2. stage 2: side fought within the joiner's options that month ----------------------------------------------------------------------
-G2 <- readRDS(file.path(S2D, "s2_design_gaps.rds")); M2 <- copy(G2$M); sM2 <- G2$sM
-dg <- as.data.table(gml_mid_disps)[, .(dispnum, styear, stmon)]; dc <- as.data.table(cow_mid_disps)[, .(dispnum, styear_c = styear, stmon_c = stmon)]
-## GPT G-057: year and month validated together; GML first, COW where GML's year or month is missing or out of range; unresolved dates stop the run
-ok_ym <- function(y, mo) !is.na(y) & !is.na(mo) & mo >= 1 & mo <= 12
-dd <- merge(dc, dg, by = "dispnum", all = TRUE)
-dd[, gml_ok := ok_ym(styear, stmon)][, cow_ok := ok_ym(styear_c, stmon_c)]
-dd[!gml_ok & cow_ok, `:=`(styear = styear_c, stmon = stmon_c)][!gml_ok & !cow_ok, `:=`(styear = NA, stmon = NA)]
-M2 <- merge(M2, dd[, .(dispnum, styear, stmon)], by = "dispnum", all.x = TRUE)
-if (M2[is.na(styear) | is.na(stmon), .N] > 0L) stop("onset year or month unresolved for disputes: ", paste(M2[is.na(styear) | is.na(stmon), unique(dispnum)], collapse = " "))
-M2[, cal := styear * 12L + stmon - 1L + m]
-RD2 <- list(A = list(y = "A", av = quote(avail_A == 1), dM = "dM_kB", dR = "dR_kB"), B = list(y = "B", av = quote(avail_B == 1), dM = "dM_kA", dR = "dR_kA"),
-            O = list(y = "orig", av = quote(avail_orig == 1 & likely == 1), dM = "dM_kB", dR = "dR_kB"))
-S2 <- rbindlist(lapply(names(RD2), function(r) { d <- RD2[[r]]
-  ## GPT G-056: gaps are onset-specific (the joiner's own capability and centrality, and the relational scale, at the dispute's onset year - 1),
-  ## so options are compared only within disputes of the SAME onset year: the joiner's own terms are then constant and the ordering of the gaps is
-  ## the ordering of the sides' strength and centrality.
-  OPT <- M2[eval(d$av), .(ccode, cal, styear, dispnum.o = dispnum, gM = get(d$dM), gR = get(d$dR))]
-  CH <- M2[y == d$y, .(ccode, cal, styear, dispnum, dM = get(d$dM), dR = get(d$dR))]
-  J0 <- merge(CH, OPT[, -"styear"], by = c("ccode", "cal"), allow.cartesian = TRUE)
-  J <- merge(CH, OPT, by = c("ccode", "cal", "styear"), allow.cartesian = TRUE); stopifnot(J[dispnum == dispnum.o, .N] == nrow(CH))
-  cat(sprintf("role %s: %d choices; options %d in the same calendar month, %d also of the same onset year\n", r, nrow(CH), nrow(J0), nrow(J)))
-  RK <- J[, .(nopt = .N, pM = if (.N > 1) mean(gM[dispnum.o != dispnum] > dM[1]) else NA_real_, pR = if (.N > 1) mean(gR[dispnum.o != dispnum] > dR[1]) else NA_real_),
-          by = .(ccode, cal, dispnum)]
-  merge(CH, RK, by = c("ccode", "cal", "dispnum"))[, role := r][] }))
-S2 <- merge(S2, WG, by = "dispnum", all.x = TRUE); S2[is.na(terr_war), terr_war := 0L]; S2[, ratio := exp(dM * sM2)]
+G2 <- readRDS(file.path(S2D, "s2_design_gaps.rds")); sM2 <- G2$sM
+M2 <- copy(G2$M); setnames(M2, c("dM_kB", "dR_kB", "dM_kA", "dR_kA"), c("sA_dM", "sA_dR", "sB_dM", "sB_dR"))   # the export's names back to the design's
+S2 <- pos_stage2(M2, sM2)   # R/lib/s2_positions.R: same-month, same-onset-year option sets (GPT G-056), validated onset dates (G-057)
+S2 <- merge(S2, WG, by = "dispnum", all.x = TRUE); S2[is.na(terr_war), terr_war := 0L]
 stopifnot(S2[role == "A", .N] == M2[y == "A", .N], S2[role == "B", .N] == M2[y == "B", .N], S2[role == "O", .N] == M2[y == "orig", .N])
+fwrite(pos_summary(rbind(S1[, .(role, dM, dR, pM, pR, ratio)], S2[, .(role, dM, dR, pM, pR, ratio)])), file.path(OUT, "positions_cell_rows.csv"))   # the multiverse cells' rows, for the main model
 
 ## ---- 3. one table of choices, summaries with bootstrap intervals -------------------------------------------------------------------------
 RL <- c(bil = "Solo initiators", coal = "Coalition initiators", A = "Attacker-side joiners", B = "Defender-side joiners", O = "Co-originators")
