@@ -250,14 +250,25 @@ if (VAR %in% c("leadonly", "leadentry", "lead1", "lead1n", "leadseq")) {
     ## identical to lead1. The other tie rules (lowest ccode = lead1, strongest, weakest, most / least central, co-starter average, random)
     ## are reported by R/s1_tie_rules.R.
     fy <- lead[, .(fy = min(yr)), by = disp]; lead <- merge(lead, fy, by = "disp")[yr == fy][, fy := NULL]
-    lead <- lead[order(disp, c1, c2, ev_id)][, .SD[1], by = .(disp, c1)]
-    lead[, n_start := .N, by = disp]; stopifnot(all(lead$n_start >= 1L))
+    ## PI 2026-12-24 (--targets): an initiator with first-year events against several targets. "all" (main): one decision per target, weight
+    ## 1 / k (k = its first-year targets), the initiator's other onset targets left out of each decision's choice set (they are not targets it
+    ## passed over). "lowest" (robustness; the rule before 2026-12-24): only the lowest-ccode target. Combined with co-starters: w / (n x k).
+    TGT <- opt("targets", "all"); stopifnot(TGT %in% c("all", "lowest"))
+    lead <- if (TGT == "lowest") lead[order(disp, c1, c2, ev_id)][, .SD[1], by = .(disp, c1)] else lead[order(disp, c1, c2, ev_id)][, .SD[1], by = .(disp, c1, c2)]
+    lead[, n_tgt := .N, by = .(disp, c1)]; lead[, n_start := uniqueN(c1), by = disp]; stopifnot(all(lead$n_start >= 1L), all(lead$n_tgt >= 1L), TGT == "all" || all(lead$n_tgt == 1L))
+    logf("lead1n targets=%s: %d initiator(s) with several first-year targets (%d decisions; %d single-initiator, %d coalition)", TGT, lead[n_tgt > 1L, uniqueN(paste(disp, c1))],
+         lead[n_tgt > 1L, .N], lead[n_tgt > 1L & type == 0L, uniqueN(paste(disp, c1))], lead[n_tgt > 1L & type == 1L, uniqueN(paste(disp, c1))])
     logf("lead1n: %d dispute(s) with co-starters (%d decisions; co-starters per dispute %s); weight w / n", lead[n_start > 1L, uniqueN(disp)], lead[n_start > 1L, .N],
          paste(names(table(lead[, .N, by = disp]$N)), table(lead[, .N, by = disp]$N), sep = ":", collapse = " "))
     if (lead[n_start > 1L & type == 0L, .N]) stop("lead1n: a bilateral dispute has several co-starters (", paste(lead[n_start > 1L & type == 0L, unique(disp)], collapse = " "), ")")
   }
   D <- D[ev_id %in% lead$ev_id]
-  if (VAR == "lead1n") { D <- merge(D, lead[, .(ev_id, n_start)], by = "ev_id", sort = FALSE); D[, w := w / n_start]   # n_start kept: R/lib/s2_cell.R s1_tie_rule()
+  if (VAR == "lead1n") { D <- merge(D, lead[, .(ev_id, n_start, n_tgt)], by = "ev_id", sort = FALSE); D[, w := w / (n_start * n_tgt)]   # n_start, n_tgt kept: R/lib/s2_cell.R s1_tie_rule()
+    ## each decision of a multi-target initiator: drop its other first-year targets from the choice set (unchosen rows only)
+    OT <- lead[n_tgt > 1L, .(disp, c1, other = c2)]
+    if (nrow(OT)) { n0 <- nrow(D); dk <- merge(D[chosen == 0L, .(ev_id, disp, c1, c2)], OT, by.x = c("disp", "c1", "c2"), by.y = c("disp", "c1", "other"))
+      D <- D[!dk, on = .(ev_id, c2)]; logf("lead1n: %d choice-set rows removed (another first-year target of the same initiator)", n0 - nrow(D))
+      stopifnot(nrow(dk) == lead[n_tgt > 1L, sum(n_tgt - 1L)], all(D[, sum(chosen), by = ev_id]$V1 == 1L)) }
     stopifnot(all(D[chosen == 1L, sum(w), by = disp]$V1 <= 1 + 1e-9)) }   # each dispute weighs at most 1 in total (as in lead1)
   if (VAR == "leadseq") {
     ## PI 2026-12-24: sequential entry weight. Every COW originator is a stage-1 decision. A state entering the initiating side when E states

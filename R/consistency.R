@@ -25,14 +25,14 @@ set.seed(123)
 ## ---- hypothesis map: frozen copy of docs/consistency_directions.md (checked against its change log date below) ----
 dl <- readLines(DIRF); stopifnot(any(grepl("^## Change log", dl)))
 HYP <- rbindlist(list(
-  data.table(hyp = "H1",  label = "Bilateral initiators avoid weaker targets",            alt = "bil",  axis = "M", gap =  1, sign = -1, stage1 = TRUE),
+  data.table(hyp = "H1",  label = "Single initiators avoid weaker targets",            alt = "bil",  axis = "M", gap =  1, sign = -1, stage1 = TRUE),
   data.table(hyp = "H2a", label = "Coalitions favour stronger targets",                   alt = "coal", axis = "M", gap = -1, sign =  1, stage1 = TRUE),
   data.table(hyp = "H2b", label = "Coalitions avoid weaker targets",                      alt = "coal", axis = "M", gap =  1, sign = -1, stage1 = TRUE),
   data.table(hyp = "H3a", label = "Coalitions avoid more central targets",                alt = "coal", axis = "R", gap = -1, sign = -1, stage1 = TRUE),
   data.table(hyp = "H3b", label = "Coalitions favour less central targets",               alt = "coal", axis = "R", gap =  1, sign =  1, stage1 = TRUE),
-  data.table(hyp = "H3c", label = "Centrality penalises coalitions more than bilateral initiators", alt = "coal-bil", axis = "R", gap = -1, sign = -1, stage1 = TRUE),
+  data.table(hyp = "H3c", label = "Centrality penalises coalitions more than single initiators", alt = "coal-bil", axis = "R", gap = -1, sign = -1, stage1 = TRUE),
   data.table(hyp = "H3d", label = "Coalitions favour targets that are stronger and less central at once", alt = "coal", axis = "MR", gap = 1, sign = 1, stage1 = TRUE),
-  data.table(hyp = "H3e", label = "The stronger-and-less-central diagonal is more attractive to coalitions than to bilateral initiators", alt = "coal-bil", axis = "MR", gap = 1, sign = 1, stage1 = TRUE),
+  data.table(hyp = "H3e", label = "The stronger-and-less-central diagonal is more attractive to coalitions than to single initiators", alt = "coal-bil", axis = "MR", gap = 1, sign = 1, stage1 = TRUE),
   data.table(hyp = "H4",  label = "Ties to the attacker deter defence",                   alt = "B",    axis = "tie_opp", gap = NA, sign = -1, stage1 = FALSE),
   data.table(hyp = "H5",  label = "Ties to the attacker recruit originators",             alt = "O",    axis = "tie_sum", gap = NA, sign =  1, stage1 = FALSE),
   data.table(hyp = "H6a", label = "Attacker-side joiners avoid the side facing a stronger target", alt = "A", axis = "M", gap = -1, sign = -1, stage1 = FALSE),
@@ -147,7 +147,7 @@ if (nrow(L1)) for (i in seq_len(nrow(SURF))) { q <- SURF[i]; w <- q$axis %in% c(
     SB[[length(SB) + 1L]] <- x[, .(model_set = "between targets", se_type = sv, quantity = q$quantity, n_cells = .N, share_sig_main_sign = mean(sig),
                                    share_sig_opposite = mean(wrong), median_est = median(est)), by = .(tier, option)] } }
 if (!is.null(SOF) && file.exists(SOF)) { SO <- fread(SOF)[alt == "coal-bil"]
-  SO[, option := fifelse(tier == "main", "tie each, weight unit", sub("t-each_w-seq_d-none", "frame-leadseq", sub("t-rand[0-9]+", "t-rand", sub("_g-raw$", "", sub("_c-full_r0.25(_g-raw)?$", "", config)))))]
+  SO[, option := fifelse(tier == "main", "tie each, weight unit", sub("t-each_w-seq_d-none", "frame-leadseq", sub("t-rand[0-9]+", "t-rand", sub("_k-all$", "", sub("_v-1(_k-all)?$", "", sub("_g-raw(_v-1)?(_k-all)?$", "", sub("_c-full_r0.25(_g-raw)?(_v-1)?(_k-all)?$", "", config)))))))]
   for (i in seq_len(nrow(SURF))) { q <- SURF[i]
     x <- SO[axis == q$axis & (is.na(q$gap) | gap == q$gap) & is.finite(est)]; if (!nrow(x)) next
     for (sv in c("three-way", "dispute + target", "dispute")) { y <- copy(x)

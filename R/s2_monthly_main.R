@@ -29,6 +29,7 @@ opt <- function(name, default = NULL) { a <- grep(paste0("^--", name, "="), args
 BUILD <- opt("build"); DUMPF <- opt("dump"); POSF <- opt("positions"); SPEC <- opt("spec"); EDIR <- opt("edges_dir"); OUT <- opt("out")
 NB <- as.integer(opt("B", "2000")); CORES <- as.integer(opt("cores", "8")); BLOCK <- as.integer(opt("block", "50"))
 TIE <- opt("tie", "each"); TIE_SEED <- as.integer(opt("tie_seed", "123"))   # PI 2026-12-23: co-starter tie rule (R/lib/s2_cell.R s1_tie_rule; main "each")
+RIV <- opt("rivalry", "1"); stopifnot(RIV %in% c("0", "1"))   # PI 2026-12-24: strategic rivalry in the main stage-1 controls
 GAPS <- opt("gaps", "raw"); stopifnot(GAPS %in% c("raw", "capped"))   # PI 2026-12-24: capped = 1st / 99th percentile gap cap (R/lib/s2_cell.R s1_cap_gaps / s2_cap_gaps)
 TWOWAY <- as.integer(opt("twoway", "0")); LAYF <- opt("layers"); TW_TOL <- 0.01; TW_MAX <- 10L
 UNITW <- as.integer(opt("unit_weights_test", "0"))   # TEST ONLY (plan test 3): every bootstrap weight 1, so each draw must equal the point fit
@@ -44,6 +45,7 @@ stopifnot(identical(ROLES, c("bil", "coal")), dump$variant %in% c("lead1n", "lea
 pz <- readRDS(POSF); key <- as.data.table(pz$key); stopifnot(SPEC %in% colnames(pz$R)); R <- pz$R[, SPEC]
 mp <- B$meta; SAME_M <- !is.null(mp$poscol) && identical(mp$poscol, SPEC)   # the build's own measure: recomputed monthly ties must equal the build's
 E <- s2_spec_edges("core", SPEC, EDIR); X <- s2_prepare(B, key, R, E); D <- s1_prepare(dump, key, R)
+if (RIV == "1") { D <- add_rival_tm1(D); dump$Z_cols <- c(dump$Z_cols, "rival_tm1") }
 if (identical(dump$variant, "lead1n")) { n0 <- D[chosen == 1L, .N]; D <- s1_tie_rule(D, TIE, key, R, as.data.table(B$SI$PV)[, .(ccode, year, M)], ROLES, TIE_SEED)
   say("tie rule %s%s: %d -> %d stage-1 decisions", TIE, if (TIE == "rand") sprintf(" (seed %d)", TIE_SEED) else "", n0, D[chosen == 1L, .N]) } else stopifnot(TIE == "each")
 if (GAPS == "capped") { stopifnot(TWOWAY == 0L); D <- s1_cap_gaps(D, ROLES); X <- s2_cap_gaps(X)   # the two-way counterfactual grid is built from raw gaps: not with --gaps=capped
@@ -207,7 +209,7 @@ if (UNITW == 1L) { WTS <- lapply(WTS, function(m) { m[] <- 1; m }); say("TEST: u
 ## G-035: the signature covers every build file the model reads (rosters, disputes, monthly rows, surface inputs, classification, one-shot rows),
 ## the spec's edge file, the dump, the positions and the code
 EF <- s2_edge_file(SPEC, EDIR)
-SIG <- paste(c(SPEC, NB, TWOWAY, UNITW, TIE, TIE_SEED, GAPS, tools::md5sum(c(DUMPF, POSF, EF, unname(s2_build_files(BUILD, "build")), normalizePath(this_file),
+SIG <- paste(c(SPEC, NB, TWOWAY, UNITW, TIE, TIE_SEED, GAPS, RIV, tools::md5sum(c(DUMPF, POSF, EF, unname(s2_build_files(BUILD, "build")), normalizePath(this_file),
                                            file.path(RD, "lib", c("s2.R", "s2_fit.R", "s2_cell.R", "s2_pairwise.R", "sry.R", if (TWOWAY == 1L) "s2_cf.R")), if (TWOWAY == 1L) LAYF))), collapse = ",")
 DRF <- file.path(OUT, "monthly_main_draws.rds"); QN <- c(names(P0$q), if (TWOWAY == 1L) c(names(T0$q), "TW:rounds", "TW:converged"))
 DR <- if (file.exists(DRF)) { z <- readRDS(DRF); if (identical(z$sig, SIG)) z$M else { say("inputs changed: draws restarted"); NULL } } else NULL

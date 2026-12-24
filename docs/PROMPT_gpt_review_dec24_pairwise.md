@@ -11,6 +11,14 @@ Repo: jfedgerton/strategic_targeting, branch `targeting-multiverse-wip`, the com
 6. `run_multiverse.sh`: five-field lead1n configs (gaps), `A_lead1n_o-gapscapped`, staying-out capped config, hash of `s2_pairwise.R`. `R/consistency.R` option labels. `run_paper.sh` step 10 runs `R/fig_pairwise.R`.
 7. `tests/test_pairwise.R` (new, passes).
 
+## Added later on Dec 24 (same review; review the commit that adds this section)
+8. `R/06_make_variants.R --variant=lead1n --targets=all|lowest`: an initiator with first-year events against several targets gets one decision per target, weight w / (n x k); its other first-year targets are removed from each decision's choice set. `lowest` reproduces the earlier dump exactly (checked). `R/lib/s2_cell.R s1_tie_rule` now picks a co-starter and keeps all its target decisions, splitting the dispute weight by k.
+9. Strategic rivalry control (`add_rival_tm1`, peacesciencer `td_rivalries`, t - 1, rivalries still running in 2010 carried through 2014) in the stage-1 controls of the sweep, the main script and the staying-out model (`--rivalry=1` default; `0` is a one-at-a-time cell). It enters `dump$Z_cols`, so the target-FE fit behind theta includes it.
+10. `mv_lib.sh`: the grid (dumps, lead1n and staying-out configurations, now seven and nine fields) shared by `run_multiverse.sh` and the coming Roar scripts. New one-at-a-time cells: no rivalry (`A_lead1n_o-norivalry`), lowest target (`A_lead1n_o-tgtlowest`, the `lead1ntl` dump). `R/consistency.R` option labels updated.
+11. Labels: "bilateral" reads "single initiator" in figures and consistency labels; the code name `bil` is unchanged.
+
+Extra questions: does the 1/(n x k) weighting keep each dispute's total weight at most 1 under every tie rule? Is any choice set left with the initiator's other onset target? Does `controls=none` still drop the rivalry term? Do the seven-field configurations parse everywhere they are read?
+
 ## Questions
 - Is the minimum-distance shape test correct, including its boundary case (c_hat at the upper search limit, where T -> b2' V22^-1 b2)?
 - Is the stacked covariance right: signs, scaling by `pscale`, disputes present in one fit only?

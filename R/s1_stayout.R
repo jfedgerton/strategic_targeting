@@ -33,20 +33,21 @@ this_file <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TR
 for (f in c("s2.R", "s2_fit.R", "sry.R", "s2_cell.R")) source(file.path(RD, "lib", f))
 args <- commandArgs(trailingOnly = TRUE)
 opt <- function(name, default = NULL) { a <- grep(paste0("^--", name, "="), args, value = TRUE); if (length(a)) sub(paste0("^--", name, "="), "", a) else default }
-known <- c("dump", "positions", "spec", "build", "dyads", "out", "exclude_dump", "export", "export_k", "none_rate", "seed", "tie", "tie_seed", "costart_weight", "drop_disp", "controls", "gaps", "B", "boot_seed", "cores")
+known <- c("dump", "positions", "spec", "build", "dyads", "out", "exclude_dump", "export", "export_k", "none_rate", "seed", "tie", "tie_seed", "costart_weight", "drop_disp", "controls", "gaps", "rivalry", "B", "boot_seed", "cores")
 fl <- sub("^--([A-Za-z0-9_]+)=.*$", "\\1", args); if (any(!fl %in% known) || anyDuplicated(fl)) stop("unknown or duplicated option: ", paste(fl, collapse = " "))
 DUMPF <- opt("dump"); POSF <- opt("positions"); SPEC <- opt("spec"); BUILD <- opt("build"); DYF <- opt("dyads"); OUT <- opt("out"); EXF <- opt("exclude_dump"); EXPF <- opt("export"); EXK <- as.integer(opt("export_k", "20"))
 RATE <- as.numeric(opt("none_rate", "0.25")); SEED <- as.integer(opt("seed", "123"))
 TIE <- opt("tie", "each"); TIE_SEED <- as.integer(opt("tie_seed", "123"))
 CSW <- opt("costart_weight", "1n"); DROPX <- if (is.null(opt("drop_disp"))) character(0) else strsplit(opt("drop_disp"), ",")[[1]]; CTRL <- opt("controls", "full")
+RIV <- opt("rivalry", "1")   # PI 2026-12-24: strategic rivalry among the dyadic controls (R/lib/s2_cell.R add_rival_tm1)
 GAPS <- opt("gaps", "raw")   # PI 2026-12-24: capped = dM, dR capped at their 1st / 99th percentiles over the design rows (war and sampled no-war), before squares and products
 NB <- as.integer(opt("B", "0")); BSEED <- as.integer(opt("boot_seed", "123")); CORES <- as.integer(opt("cores", "1"))
 stopifnot(!is.null(DUMPF), !is.null(POSF), !is.null(SPEC), !is.null(BUILD), !is.null(DYF), !is.null(OUT), RATE > 0, RATE <= 1,
-          TIE %in% setdiff(TIE_RULES, "avg"), CSW %in% c("1n", "unit"), CTRL %in% c("full", "none"), GAPS %in% c("raw", "capped"), NB >= 0L, CORES >= 1L, is.null(EXF) || file.exists(EXF))
+          TIE %in% setdiff(TIE_RULES, "avg"), CSW %in% c("1n", "unit"), CTRL %in% c("full", "none"), GAPS %in% c("raw", "capped"), RIV %in% c("0", "1"), NB >= 0L, CORES >= 1L, is.null(EXF) || file.exists(EXF))
 dir.create(OUT, showWarnings = FALSE, recursive = TRUE)
 say <- function(...) { s <- sprintf("[%s] %s", format(Sys.time(), "%H:%M:%S"), sprintf(...)); cat(s, "\n"); cat(s, "\n", file = file.path(OUT, "s1_stayout.log"), append = TRUE) }
 OPTS <- data.table(tie = if (TIE == "rand") paste0("rand", TIE_SEED) else TIE, costart_weight = CSW, drop_disp = if (length(DROPX)) paste(DROPX, collapse = ",") else "none",
-                   controls = CTRL, gaps = GAPS, none_rate = RATE, seed = SEED, exclude_dump = !is.null(EXF))
+                   controls = CTRL, gaps = GAPS, rivalry = RIV, none_rate = RATE, seed = SEED, exclude_dump = !is.null(EXF))
 say("options: %s", paste(names(OPTS), unlist(OPTS), sep = "=", collapse = " | "))
 
 ## ---- 1. inputs and decisions ---------------------------------------------------------------------------------------------------------
@@ -74,7 +75,9 @@ say("dyad-years %d -> %d with capability shares and positions at t - 1", n0, nro
 DY[, `:=`(dM = (Mi - Mj) / S_M, dR = (Ri - Rj) / sc[as.character(yr)])]
 DY[, `:=`(contig = contig_tm1, lcap = as.numeric(scale(lcapdist_raw)), tdem = dem_j, demx = dem_i * dem_j, ally = ally_tm1, tmaj = maj_j,
           majx = maj_i * maj_j, mid1 = mid_tm1, lprior = as.numeric(scale(log1p(n10))))]
-ZC <- c("contig", "lcap", "tdem", "demx", "ally", "tmaj", "majx", "mid1", "lprior"); ZF <- if (CTRL == "full") ZC else character(0)
+ZC <- c("contig", "lcap", "tdem", "demx", "ally", "tmaj", "majx", "mid1", "lprior")
+if (RIV == "1") { DY <- add_rival_tm1(DY, ty = "ty"); DY[, riv := rival_tm1]; ZC <- c(ZC, "riv") }
+ZF <- if (CTRL == "full") ZC else character(0)
 SY <- DY[, .(Mi = Mi[1], Ri = Ri[1], maj_i = maj_i[1], dem_i = dem_i[1], mid_any = as.integer(any(mid_tm1 == 1L)), sys_t = sys_i_t[1]), by = .(c1, yr)]
 SY[, `:=`(Rz = (Ri - mean(Ri)) / sd(Ri), lnsys = log(.N)), by = yr]
 stopifnot(!anyNA(SY))

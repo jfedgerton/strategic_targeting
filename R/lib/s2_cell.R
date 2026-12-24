@@ -220,18 +220,21 @@ TIE_RULES <- c("each", "avg", "rand", "lowest", "strongest", "weakest", "central
 s1_tie_rule <- function(D, rule, key, R, PV, roles, seed = 123L) {
   stopifnot(rule %in% TIE_RULES); if (rule == "each") return(D); stopifnot("n_start" %in% names(D))   # n_start: lead1n frames only
   D <- copy(D); kk <- paste(key$ccode, key$year); pk <- paste(PV$ccode, PV$year)
-  ch <- unique(D[chosen == 1L, .(ev_id, disp, c1, c2, yr, n_start, w)]); stopifnot(!anyDuplicated(ch$ev_id))
+  ch <- unique(D[chosen == 1L, c("ev_id", "disp", "c1", "c2", "yr", "n_start", "w", intersect("n_tgt", names(D))), with = FALSE]); stopifnot(!anyDuplicated(ch$ev_id))
   tie <- ch[n_start > 1L]; if (!nrow(tie)) return(D)
-  cnt <- tie[, .(N = .N, n = n_start[1]), by = disp]; stopifnot(all(cnt$N == cnt$n))   # every co-starter of a tied dispute is present
+  cnt <- tie[, .(N = uniqueN(c1), n = n_start[1]), by = disp]; stopifnot(all(cnt$N == cnt$n))   # every co-starter of a tied dispute is present
+  if (!"n_tgt" %in% names(tie)) tie[, n_tgt := 1L]   # dumps before 2026-12-24: one target per co-starter
   tie[, `:=`(Mi = PV$M[match(paste(c1, yr - 1L), pk)], Ri = R[match(paste(c1, yr - 1L), kk)])]; stopifnot(!anyNA(tie[, .(Mi, Ri)]))
-  keep <- switch(rule,
-    avg = , lowest = tie[order(disp, c1, c2)][, .SD[1], by = disp]$ev_id,
-    strongest = tie[order(disp, -Mi, c1)][, .SD[1], by = disp]$ev_id, weakest = tie[order(disp, Mi, c1)][, .SD[1], by = disp]$ev_id,
-    central = tie[order(disp, -Ri, c1)][, .SD[1], by = disp]$ev_id, isolated = tie[order(disp, Ri, c1)][, .SD[1], by = disp]$ev_id,
-    rand = { set.seed(seed); tie[order(disp, c1, c2)][, .(ev_id = ev_id[sample.int(.N, 1L)]), by = disp]$ev_id })
-  stopifnot(length(keep) == uniqueN(tie$disp))
-  tot <- tie[, .(wt = sum(w)), by = disp]
-  D <- D[!(ev_id %in% setdiff(tie$ev_id, keep))]; D[ev_id %in% keep, w := tot$wt[match(disp, tot$disp)]]
+  ## the rule picks a co-starter (c1); all of that co-starter's decisions (one per first-year target, PI 2026-12-24) are kept
+  CS <- unique(tie[, .(disp, c1, Mi, Ri)]); stopifnot(!anyDuplicated(CS[, .(disp, c1)]))
+  kc <- switch(rule,
+    avg = , lowest = CS[order(disp, c1)][, .SD[1], by = disp],
+    strongest = CS[order(disp, -Mi, c1)][, .SD[1], by = disp], weakest = CS[order(disp, Mi, c1)][, .SD[1], by = disp],
+    central = CS[order(disp, -Ri, c1)][, .SD[1], by = disp], isolated = CS[order(disp, Ri, c1)][, .SD[1], by = disp],
+    rand = { set.seed(seed); CS[order(disp, c1)][, .SD[sample.int(.N, 1L)], by = disp] })
+  stopifnot(nrow(kc) == uniqueN(tie$disp)); keep <- tie[kc[, .(disp, c1)], on = .(disp, c1)]$ev_id
+  tot <- tie[, .(wt = sum(w)), by = disp]   # the kept co-starter's decisions share the dispute's total weight, 1 / k each
+  D <- D[!(ev_id %in% setdiff(tie$ev_id, keep))]; D[ev_id %in% keep, w := tot$wt[match(disp, tot$disp)] / tie$n_tgt[match(ev_id, tie$ev_id)]]
   if (rule == "avg") {
     av <- tie[, .(mcs = mean(exp(Mi)), mpr = mean(exp(Ri))), by = disp]; av <- merge(av, tie[ev_id %in% keep, .(disp, ev_id)], by = "disp")
     D[, `:=`(Mi_ = PV$M[match(paste(c1, yr - 1L), pk)], Mj_ = PV$M[match(paste(c2, yr - 1L), pk)], Rj_ = R[match(paste(c2, yr - 1L), kk)])]
@@ -241,7 +244,7 @@ s1_tie_rule <- function(D, rule, key, R, PV, roles, seed = 123L) {
     D[, c("Mi_", "Mj_", "Rj_", "mcs", "mpr") := NULL]; stopifnot(!anyNA(D$dM), !anyNA(D$dR))
     D[, `:=`(dM2 = dM^2, dR2 = dR^2, dMR = dM * dR)]
     for (g in seq_along(roles) - 1L) for (v in c("dM", "dM2", "dR", "dR2", "dMR")) D[, paste0(v, "_", roles[g + 1]) := get(v) * (type == g)] }
-  setorder(D, ev_id, row); stopifnot(!anyDuplicated(D[chosen == 1L, disp]) || rule == "each"); D[] }
+  setorder(D, ev_id, row); stopifnot(all(D[chosen == 1L, uniqueN(c1), by = disp]$V1 == 1L) || rule == "each"); D[] }
 
 ## ---- stage 2 inputs for a measure: gaps from its positions, ties from its edges (one-shot, month-0 rosters, onset year - 1) ----------
 s2_prepare <- function(B, key, R, EDGE, with_c = FALSE) {   # with_c (model C, PI 2026-12-19): add the dispute-level primary initiator - primary target gap surface cO_*
@@ -304,6 +307,20 @@ tie_opp_terms <- function(design) vapply(c("A", "B", "O"), function(al) { t <- g
 ## fit_mnl drops it. Same rule as R/s2_monthly_main.R (mk_bbar) and the counterfactual design (R/lib/s2_cf.R).
 bbar_table <- function(TS, b) { z <- TS[, .(dispnum, b = b[as.character(ccode)])][, .(bbar = mean(b, na.rm = TRUE)), by = dispnum]
   z[, bbar_none := as.integer(!is.finite(bbar))][bbar_none == 1L, bbar := 0]; stopifnot(!anyNA(z$bbar)); z }
+## ---- strategic rivalry control (PI 2026-12-24: main stage 1; --rivalry=0 is the multiverse's no-rivalry option) ----------------------
+## rival_tm1 = 1 if the directed pair (c1, c2) is in an ongoing Thompson-Dreyer strategic rivalry in year yr - 1 (peacesciencer td_rivalries;
+## symmetric). The rivalry data end in 2010: a rivalry still running in 2010 (the last coded year) is carried through 2014, the end of the
+## event data; rivalries that ended earlier are not extended. Version of peacesciencer recorded by the callers' logs.
+RIVAL_LAST_CODED <- 2010L; RIVAL_CARRY_TO <- 2014L
+rival_table <- function() { if (!requireNamespace("peacesciencer", quietly = TRUE)) stop("rivalry control: peacesciencer not installed")
+  tr <- as.data.table(peacesciencer::td_rivalries); stopifnot(nrow(tr) > 0, max(tr$endyear) == RIVAL_LAST_CODED)
+  tr[endyear == RIVAL_LAST_CODED, endyear := RIVAL_CARRY_TO]
+  rbind(tr[, .(a = as.integer(ccode1), b = as.integer(ccode2), st = as.integer(styear), en = as.integer(endyear))], tr[, .(a = as.integer(ccode2), b = as.integer(ccode1), st = as.integer(styear), en = as.integer(endyear))]) }
+add_rival_tm1 <- function(D, c1 = "c1", c2 = "c2", ty = NULL) { D <- copy(D); TR <- rival_table()
+  Q <- data.table(row_id = seq_len(nrow(D)), a = as.integer(D[[c1]]), b = as.integer(D[[c2]]), t = as.integer(if (is.null(ty)) D$yr - 1L else D[[ty]]))
+  hit <- unique(TR[Q, on = .(a, b, st <= t, en >= t), nomatch = NULL, .(row_id = i.row_id)]$row_id)
+  D[, rival_tm1 := 0L]; if (length(hit)) D[hit, rival_tm1 := 1L]; D[] }
+
 ## ---- extreme-gap robustness (PI 2026-12-24, --gaps=capped; leave-one-out showed the interaction rests on US - Grenada 1983) -------------
 ## Each gap is capped at its 1st and 99th percentiles over the rows of the stage that uses it, BEFORE the squares and the product are formed,
 ## so an extreme target cannot carry the curvature or the interaction alone. Stage 1: dM and dR over the fitted choice-set rows (after the tie

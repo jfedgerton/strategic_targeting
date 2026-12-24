@@ -11,7 +11,7 @@ opt <- function(name, default = NULL) { a <- grep(paste0("^--", name, "="), args
 IN <- opt("in"); OUT <- opt("out", IN); stopifnot(!is.null(IN), file.exists(file.path(IN, "pairwise_tests.csv")), file.exists(file.path(IN, "pairwise_maps.csv")))
 dir.create(OUT, showWarnings = FALSE, recursive = TRUE)
 TT <- fread(file.path(IN, "pairwise_tests.csv")); MP <- fread(file.path(IN, "pairwise_maps.csv"))
-RL <- c(bil = "bilateral initiators", coal = "coalition initiators", A = "attacker-side joiners", B = "defenders", O = "co-originators")
+RL <- c(bil = "single initiators", coal = "coalition initiators", A = "attacker-side joiners", B = "defenders", O = "co-originators")
 lab_pair <- function(stage, pair) { p <- strsplit(pair, "-", fixed = TRUE)[[1]]
   pre <- switch(stage, S1 = "Stage 1: ", S2 = "Stage 2: ", cross = "Shape: ")
   paste0(pre, RL[[p[1]]], "\nvs ", RL[[p[2]]]) }
