@@ -309,17 +309,21 @@ bbar_table <- function(TS, b) { z <- TS[, .(dispnum, b = b[as.character(ccode)])
   z[, bbar_none := as.integer(!is.finite(bbar))][bbar_none == 1L, bbar := 0]; stopifnot(!anyNA(z$bbar)); z }
 ## ---- strategic rivalry control (PI 2026-12-24: main stage 1; --rivalry=0 is the multiverse's no-rivalry option) ----------------------
 ## rival_tm1 = 1 if the directed pair (c1, c2) is in an ongoing Thompson-Dreyer strategic rivalry in year yr - 1 (peacesciencer td_rivalries;
-## symmetric). The rivalry data end in 2010: a rivalry still running in 2010 (the last coded year) is carried through 2014, the end of the
+## symmetric; also rival_spatial, rival_positional (rivalry of that type, alone or with others) and rival_other). The rivalry data end in 2010: a rivalry still running in 2010 (the last coded year) is carried through 2014, the end of the
 ## event data; rivalries that ended earlier are not extended. Version of peacesciencer recorded by the callers' logs.
 RIVAL_LAST_CODED <- 2010L; RIVAL_CARRY_TO <- 2014L
 rival_table <- function() { if (!requireNamespace("peacesciencer", quietly = TRUE)) stop("rivalry control: peacesciencer not installed")
   tr <- as.data.table(peacesciencer::td_rivalries); stopifnot(nrow(tr) > 0, max(tr$endyear) == RIVAL_LAST_CODED)
   tr[endyear == RIVAL_LAST_CODED, endyear := RIVAL_CARRY_TO]
-  rbind(tr[, .(a = as.integer(ccode1), b = as.integer(ccode2), st = as.integer(styear), en = as.integer(endyear))], tr[, .(a = as.integer(ccode2), b = as.integer(ccode1), st = as.integer(styear), en = as.integer(endyear))]) }
+  tr[, `:=`(spat = as.integer(grepl("spatial", paste(type1, type2, type3))), posi = as.integer(grepl("positional", paste(type1, type2, type3))))]
+  rbind(tr[, .(a = as.integer(ccode1), b = as.integer(ccode2), st = as.integer(styear), en = as.integer(endyear), spat, posi)], tr[, .(a = as.integer(ccode2), b = as.integer(ccode1), st = as.integer(styear), en = as.integer(endyear), spat, posi)]) }
 add_rival_tm1 <- function(D, c1 = "c1", c2 = "c2", ty = NULL) { D <- copy(D); TR <- rival_table()
   Q <- data.table(row_id = seq_len(nrow(D)), a = as.integer(D[[c1]]), b = as.integer(D[[c2]]), t = as.integer(if (is.null(ty)) D$yr - 1L else D[[ty]]))
-  hit <- unique(TR[Q, on = .(a, b, st <= t, en >= t), nomatch = NULL, .(row_id = i.row_id)]$row_id)
-  D[, rival_tm1 := 0L]; if (length(hit)) D[hit, rival_tm1 := 1L]; D[] }
+  H <- TR[Q, on = .(a, b, st <= t, en >= t), nomatch = NULL, .(row_id = i.row_id, spat, posi)][, .(spat = max(spat), posi = max(posi)), by = row_id]
+  D[, `:=`(rival_tm1 = 0L, rival_spatial = 0L, rival_positional = 0L)]
+  if (nrow(H)) D[H$row_id, `:=`(rival_tm1 = 1L, rival_spatial = H$spat, rival_positional = H$posi)]
+  D[, rival_other := as.integer(rival_tm1 == 1L & rival_spatial == 0L & rival_positional == 0L)]   # ideological / interventionary only
+  D[] }
 
 ## ---- extreme-gap robustness (PI 2026-12-24, --gaps=capped; leave-one-out showed the interaction rests on US - Grenada 1983) -------------
 ## Each gap is capped at its 1st and 99th percentiles over the rows of the stage that uses it, BEFORE the squares and the product are formed,

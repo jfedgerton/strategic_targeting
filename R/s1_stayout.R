@@ -76,7 +76,10 @@ DY[, `:=`(dM = (Mi - Mj) / S_M, dR = (Ri - Rj) / sc[as.character(yr)])]
 DY[, `:=`(contig = contig_tm1, lcap = as.numeric(scale(lcapdist_raw)), tdem = dem_j, demx = dem_i * dem_j, ally = ally_tm1, tmaj = maj_j,
           majx = maj_i * maj_j, mid1 = mid_tm1, lprior = as.numeric(scale(log1p(n10))))]
 ZC <- c("contig", "lcap", "tdem", "demx", "ally", "tmaj", "majx", "mid1", "lprior")
-if (RIV == "1") { DY <- add_rival_tm1(DY, ty = "ty"); DY[, riv := rival_tm1]; ZC <- c(ZC, "riv") }
+## PI 2026-12-24: rivalry TYPE by mode (main staying-out model): spatial, positional and other-only strategic rivalry with the target, each
+## with its own coefficient for attacking alone and for attacking in a coalition (the "why coalition vs solo" terms); --rivalry=0 drops them
+## (other-only rivalry, ideological or interventionary: 1 coalition decision, so one shared coefficient, not by mode)
+RVC <- character(0); RVM <- character(0); if (RIV == "1" && CTRL == "full") { DY <- add_rival_tm1(DY, ty = "ty"); RVC <- c("rival_spatial", "rival_positional", "rival_other"); RVM <- c("rival_spatial", "rival_positional"); ZC <- c(ZC, "rival_other") }
 ZF <- if (CTRL == "full") ZC else character(0)
 SY <- DY[, .(Mi = Mi[1], Ri = Ri[1], maj_i = maj_i[1], dem_i = dem_i[1], mid_any = as.integer(any(mid_tm1 == 1L)), sys_t = sys_i_t[1]), by = .(c1, yr)]
 SY[, `:=`(Rz = (Ri - mean(Ri)) / sd(Ri), lnsys = log(.N)), by = yr]
@@ -94,7 +97,7 @@ say("no-war pool: %d state-years in the system at t without a decision; %d more 
 DYN <- DY[sys_i_t == 1L & sys_j_t == 1L & mid_cont == 0L]
 
 ## ---- 4. design --------------------------------------------------------------------------------------------------------------------------
-cols <- c("c1", "c2", "yr", "dM", "dR", ZC)
+cols <- c("c1", "c2", "yr", "dM", "dR", ZC, setdiff(RVC, ZC))
 XW <- merge(merge(CH[, .(sid = paste0("e", ev_id), ev_id, c1, yr, ch_c2 = c2, ch_type = type, wt = w, clus = as.character(disp), bunit = paste0("d", disp))], CS, by = "ev_id"),
             DY[, ..cols], by = c("c1", "c2", "yr"))[, ev_id := NULL]
 XN <- merge(NONE[, .(sid = paste0("n", c1, "_", yr), c1, yr, ch_c2 = NA_integer_, ch_type = NA_integer_, wt = 1 / RATE, clus = paste0("n", c1, "_", yr), bunit = paste0("s", c1))],
@@ -104,7 +107,7 @@ if (GAPS == "capped") { qM <- quantile(X$dM, GAP_CAP_P, names = FALSE); qR <- qu
   say("gaps capped at the 1st / 99th percentiles of the design rows: dM [%.3f, %.3f] (%d rows), dR [%.3f, %.3f] (%d rows)", qM[1], qM[2], X[dM < qM[1] | dM > qM[2], .N], qR[1], qR[2], X[dR < qR[1] | dR > qR[2], .N])
   X[, `:=`(dM = cap_vec(dM, qM), dR = cap_vec(dR, qR))] }
 X <- rbind(copy(X)[, alt := 1L], copy(X)[, alt := 2L])          # 1 = attack alone, 2 = attack in a coalition
-S0 <- unique(X[, .(sid, c1, yr, ch_c2, ch_type, wt, clus, bunit)])[, `:=`(c2 = 0L, dM = 0, dR = 0, alt = 0L)]; for (z in ZC) S0[, (z) := 0]
+S0 <- unique(X[, .(sid, c1, yr, ch_c2, ch_type, wt, clus, bunit)])[, `:=`(c2 = 0L, dM = 0, dR = 0, alt = 0L)]; for (z in unique(c(ZC, RVC))) S0[, (z) := 0]
 X <- rbind(X, S0, use.names = TRUE)
 X[, chosen := as.integer((alt == 0L & is.na(ch_type)) | (alt >= 1L & !is.na(ch_type) & c2 == ch_c2 & alt == ch_type + 1L))]
 stopifnot(all(X[, sum(chosen), by = sid]$V1 == 1L), X[, uniqueN(wt), by = sid][, all(V1 == 1L)])
@@ -112,13 +115,14 @@ X <- merge(X, SY[, .(c1, yr, Mi, Rz, maj_i, dem_i, mid_any, lnsys)], by = c("c1"
 for (g in c("bil", "coal")) { a <- if (g == "bil") 1L else 2L; on <- as.numeric(X$alt == a)
   X[, paste0("k_", g) := on]
   for (v in c("Mi", "Rz", "maj_i", "dem_i", "mid_any", "lnsys")) X[, paste0(v, "_", g) := get(v) * on]
+  for (v in RVM) X[, paste0(sub("^rival_", "riv", v), "_", g) := get(v) * on]
   X[, paste0("dM_", g) := dM * on][, paste0("dM2_", g) := dM^2 * on][, paste0("dR_", g) := dR * on][, paste0("dR2_", g) := dR^2 * on][, paste0("dMR_", g) := dM * dR * on] }
 setorder(X, sid, alt, c2); X[, tt := 1]
 say("rows %s in %d strata (%d war decisions, %d no-war)", format(nrow(X), big.mark = ","), uniqueN(X$sid), nrow(CH), nrow(NONE))
 
 ## ---- 5. fit (refused on the sweep's validity rule) ---------------------------------------------------------------------------------------
 SURF <- as.vector(outer(c("dM", "dM2", "dR", "dR2", "dMR"), c("bil", "coal"), paste, sep = "_"))
-INIT <- as.vector(outer(c("k", "Mi", "Rz", "maj_i", "dem_i", "mid_any", "lnsys"), c("bil", "coal"), paste, sep = "_"))
+INIT <- as.vector(outer(c("k", "Mi", "Rz", "maj_i", "dem_i", "mid_any", "lnsys", if (length(RVM)) sub("^rival_", "riv", RVM)), c("bil", "coal"), paste, sep = "_"))
 f <- as.formula(paste("Surv(tt, chosen) ~", paste(c(SURF, ZF, INIT), collapse = " + "), "+ strata(sid)"))
 ## ---- 4b. export for the joint Bayesian model (--export; PI 2026-12-24, plan "Joint Bayesian ladder") ----------------------------------------
 ## Alternative sampling within each stratum and attack type: EXACTLY K target rows per type (K = --export_k, default 20; all rows when fewer),
@@ -136,7 +140,7 @@ if (!is.null(EXPF)) {
             XE[alt > 0L & chosen == 1L, all(kg >= 1L)], all(is.finite(XE$samp_off)))
   ## check: the sampled design with the correction recovers the full-design fit of the surface terms (to sampling noise)
   fE <- as.formula(paste("Surv(tt, chosen) ~", paste(c(SURF, ZF, INIT), collapse = " + "), "+ offset(samp_off) + strata(sid)"))
-  mE <- coxph(fE, data = XE, weights = wt, method = "breslow", control = coxph.control(iter.max = 60))
+  mE <- coxph(fE, data = XE, weights = wt, method = "breslow", control = coxph.control(iter.max = 300))
   saveRDS(list(X = XE[, c("sid", "c1", "c2", "yr", "alt", "chosen", "wt", "clus", "samp_off", SURF, ZF, INIT), with = FALSE], SURF = SURF, ZC = ZF, INIT = INIT,
                K = EXK, opts = OPTS, b_sampled = coef(mE), spec = SPEC, dump = basename(DUMPF)), EXPF)
   say("export: %d of %d rows kept (%d per type and stratum), %s; sampled-design fit, coal-bil diagonal %.2f (full design below)", nrow(XE), nrow(X), EXK, EXPF,
@@ -144,11 +148,11 @@ if (!is.null(EXPF)) {
 }
 
 fit <- function(dat, wv, init = NULL, fo = f) { w_ <- character(0); fl <- fo; environment(fl) <- environment()
-  m <- withCallingHandlers(if (is.null(init)) coxph(fl, data = dat, weights = wv, method = "breslow", control = coxph.control(iter.max = 60))
-                           else coxph(fl, data = dat, weights = wv, method = "breslow", init = init, control = coxph.control(iter.max = 60)),
+  m <- withCallingHandlers(if (is.null(init)) coxph(fl, data = dat, weights = wv, method = "breslow", control = coxph.control(iter.max = 300))
+                           else coxph(fl, data = dat, weights = wv, method = "breslow", init = init, control = coxph.control(iter.max = 300)),
                            warning = function(e) { w_ <<- c(w_, conditionMessage(e)); invokeRestart("muffleWarning") })
   bad <- c(if (any(grepl("converge|infinite|singular", w_, ignore.case = TRUE))) paste(unique(sub(" variable.*$", "", w_)), collapse = " | "),
-           if (!all(is.finite(coef(m)))) "non-finite coefficients", if (m$iter >= 60L) "iteration limit")
+           if (!all(is.finite(coef(m)))) "non-finite coefficients", if (m$iter >= 300L) "iteration limit")
   if (length(bad)) stop("staying-out fit invalid: ", paste(bad, collapse = "; "))
   m }
 vcs <- function(m, dat) list(V3 = s1_vc3w(m, dat[, .(init = c1, disp = clus, c2 = c2)]), VD = s1_vc1w(m, dat$clus), VT = s1_vc_dt(m, dat$clus, dat$c2))
