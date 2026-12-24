@@ -44,7 +44,7 @@ GMAIN='Graw_count_book|igo+def+off+dca+pta|pr'   # the grid's copy of the main m
 ## every paper step (main table, bootstrap, marginal effects, Table 1, sweep, permutation, figures) reads the main frame unchanged.
 ## MAIN_FRAME=event keeps the per-event frame (F1). Stage-2 builds (step 2) always use the per-event dumps (they do not depend on the frame).
 ## PI 2026-12-23: the MAIN frame is lead1n (main tie rule): as lead1, but when several COW originators start the war together each is its own
-## decision weighted 1/n; lead1 (ties broken by lowest ccode) stays available as MAIN_FRAME=lead1. Other tie rules: R/s1_tie_rules.R.
+## decision weighted 1/n; lead1 (ties broken by lowest ccode) stays available as MAIN_FRAME=lead1. Other tie rules: s1_tie_rule() in R/lib/s2_cell.R (--tie).
 MAIN_FRAME="${MAIN_FRAME:-lead1n}"; [[ "$MAIN_FRAME" == lead1n || "$MAIN_FRAME" == lead1 || "$MAIN_FRAME" == event ]] || die "MAIN_FRAME must be lead1n, lead1 or event"
 if [ "$MAIN_FRAME" != event ]; then
   DUMPS=$O/dumps_$MAIN_FRAME; mkdir -p $DUMPS
