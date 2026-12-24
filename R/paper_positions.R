@@ -2,7 +2,7 @@
 ## ABSOLUTE terms, by war goal coarsened to territorial or not.
 ##   Stage 1 (main frame, every first-year target): the chosen target among the initiator's choice set (R/lib/s2_cell.R s1_prepare).
 ##   Stage 2 (R/s2_monthly_main.R --save_design=1): the side a joiner fought; options = every (dispute, side) option of the same role open to
-##     that state in the same calendar month (GML onset month, COW where GML lacks the dispute). Co-originators rarely have more than one.
+##     that state in the same calendar month, among disputes with the same onset year (GPT G-056; GML onset date, COW where GML's is missing). Co-originators rarely have more than one.
 ##   Rank (relative): share of the OTHER options that are weaker (strength) / less central (centrality) than the chosen one; 0.5 = middle.
 ##   Absolute: capability ratio attacker (joiner) / target (side fought, summed capability) = exp(dM * scale); stronger = dM > 0.
 ##   Goal: territorial = the originators' GML 2.2.1 revisionist claim is territory (stage 1: the initiator's own claim; stage 2: any originator
@@ -36,15 +36,25 @@ WG <- S1[, .(terr_war = as.integer(any(terr == 1L))), by = .(dispnum = disp)]
 ## ---- 2. stage 2: side fought within the joiner's options that month ----------------------------------------------------------------------
 G2 <- readRDS(file.path(S2D, "s2_design_gaps.rds")); M2 <- copy(G2$M); sM2 <- G2$sM
 dg <- as.data.table(gml_mid_disps)[, .(dispnum, styear, stmon)]; dc <- as.data.table(cow_mid_disps)[, .(dispnum, styear_c = styear, stmon_c = stmon)]
-dd <- merge(dc, dg, by = "dispnum", all = TRUE); dd[is.na(styear), `:=`(styear = styear_c, stmon = stmon_c)]
-M2 <- merge(M2, dd[, .(dispnum, styear, stmon)], by = "dispnum", all.x = TRUE); stopifnot(M2[is.na(styear), .N] == 0L)
-M2[, cal := styear * 12L + pmax(stmon, 1L) - 1L + m]
+## GPT G-057: year and month validated together; GML first, COW where GML's year or month is missing or out of range; unresolved dates stop the run
+ok_ym <- function(y, mo) !is.na(y) & !is.na(mo) & mo >= 1 & mo <= 12
+dd <- merge(dc, dg, by = "dispnum", all = TRUE)
+dd[, gml_ok := ok_ym(styear, stmon)][, cow_ok := ok_ym(styear_c, stmon_c)]
+dd[!gml_ok & cow_ok, `:=`(styear = styear_c, stmon = stmon_c)][!gml_ok & !cow_ok, `:=`(styear = NA, stmon = NA)]
+M2 <- merge(M2, dd[, .(dispnum, styear, stmon)], by = "dispnum", all.x = TRUE)
+if (M2[is.na(styear) | is.na(stmon), .N] > 0L) stop("onset year or month unresolved for disputes: ", paste(M2[is.na(styear) | is.na(stmon), unique(dispnum)], collapse = " "))
+M2[, cal := styear * 12L + stmon - 1L + m]
 RD2 <- list(A = list(y = "A", av = quote(avail_A == 1), dM = "dM_kB", dR = "dR_kB"), B = list(y = "B", av = quote(avail_B == 1), dM = "dM_kA", dR = "dR_kA"),
             O = list(y = "orig", av = quote(avail_orig == 1 & likely == 1), dM = "dM_kB", dR = "dR_kB"))
 S2 <- rbindlist(lapply(names(RD2), function(r) { d <- RD2[[r]]
-  OPT <- M2[eval(d$av), .(ccode, cal, dispnum.o = dispnum, gM = get(d$dM), gR = get(d$dR))]
-  CH <- M2[y == d$y, .(ccode, cal, dispnum, dM = get(d$dM), dR = get(d$dR))]
-  J <- merge(CH, OPT, by = c("ccode", "cal"), allow.cartesian = TRUE); stopifnot(J[dispnum == dispnum.o, .N] == nrow(CH))
+  ## GPT G-056: gaps are onset-specific (the joiner's own capability and centrality, and the relational scale, at the dispute's onset year - 1),
+  ## so options are compared only within disputes of the SAME onset year: the joiner's own terms are then constant and the ordering of the gaps is
+  ## the ordering of the sides' strength and centrality.
+  OPT <- M2[eval(d$av), .(ccode, cal, styear, dispnum.o = dispnum, gM = get(d$dM), gR = get(d$dR))]
+  CH <- M2[y == d$y, .(ccode, cal, styear, dispnum, dM = get(d$dM), dR = get(d$dR))]
+  J0 <- merge(CH, OPT[, -"styear"], by = c("ccode", "cal"), allow.cartesian = TRUE)
+  J <- merge(CH, OPT, by = c("ccode", "cal", "styear"), allow.cartesian = TRUE); stopifnot(J[dispnum == dispnum.o, .N] == nrow(CH))
+  cat(sprintf("role %s: %d choices; options %d in the same calendar month, %d also of the same onset year\n", r, nrow(CH), nrow(J0), nrow(J)))
   RK <- J[, .(nopt = .N, pM = if (.N > 1) mean(gM[dispnum.o != dispnum] > dM[1]) else NA_real_, pR = if (.N > 1) mean(gR[dispnum.o != dispnum] > dR[1]) else NA_real_),
           by = .(ccode, cal, dispnum)]
   merge(CH, RK, by = c("ccode", "cal", "dispnum"))[, role := r][] }))

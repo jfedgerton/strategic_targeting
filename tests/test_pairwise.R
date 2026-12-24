@@ -72,4 +72,18 @@ D[, `:=`(dM2 = dM^2, dR2 = dR^2, dMR = dM * dR)]; Dc <- s1_cap_gaps(D, c("bil", 
 ok(max(Dc$dM) <= q[[2]] + 1e-12 & min(Dc$dM) >= q[[1]] - 1e-12, "dM capped at its 1st / 99th percentiles")
 ok(max(abs(Dc$dMR - Dc$dM * Dc$dR)) < 1e-12 & max(abs(Dc$dM2_coal - Dc$dM^2 * (Dc$type == 1))) < 1e-12, "squares, products and role columns rebuilt after the cap")
 ok(identical(D$dM[995], 30), "s1_cap_gaps does not modify its input")
+## 6. GPT G-052 / G-053: global minimum over c and boundary handling
+set.seed(123)
+for (rep in 1:200) { V <- crossprod(matrix(rnorm(100), 10)) / 10; b2 <- rnorm(5); b1 <- runif(1, 0.1, 5) * b2 + rnorm(5, sd = 0.7)
+  x <- pair_cross(b1, b2, V, "t"); T <- x$tests[axis == "shape", est]
+  Om <- function(c) { O <- V[1:5, 1:5] + c^2 * V[6:10, 6:10] - c * (V[1:5, 6:10] + t(V[1:5, 6:10])); (O + t(O)) / 2 }
+  dense <- min(vapply(exp(seq(-12, 12, by = 0.002)), function(c) { D <- b1 - c * b2; drop(t(D) %*% solve(Om(c), D)) }, 0))
+  if (T > dense + 1e-6) stop("FAIL: pair_cross missed the global minimum (", T, " vs ", dense, ")") }
+ok(TRUE, "pair_cross finds the global minimum over c on 200 random fixtures (dense-grid check)")
+V <- diag(c(rep(0.01, 5), rep(100, 5))); xb <- pair_cross(c(1, 0, 0, 0, 0), c(0, 1, 0, 0, 0), V, "flat")   # imprecise joiner surface: T falls as c grows
+ok(xb$tests[axis == "c_boundary", est] == 1 && is.na(xb$tests[axis == "shape", se]), "upper boundary flagged; no df, so no regular p-value")
+V <- diag(10) * 0.01; xl <- pair_cross(c(1, -1, 0.5, 0, 0.2), -c(1, -1, 0.5, 0, 0.2), V, "opposite")   # opposite shapes: best positive c -> 0
+ok(xl$tests[axis == "c_boundary", est] == -1 && is.na(xl$tests[axis == "shape", se]), "lower boundary flagged; no df, so no regular p-value")
+x0 <- pair_cross(c(1, -1, 0.5, 0, 0.2), 0.5 * c(1, -1, 0.5, 0, 0.2), V, "prop")
+ok(x0$tests[axis == "c_boundary", est] == 0 && x0$tests[axis == "shape", se] == 4, "interior solution keeps 4 df")
 cat("ALL PAIRWISE TESTS PASSED\n")

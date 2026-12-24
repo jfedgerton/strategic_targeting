@@ -50,6 +50,8 @@ s2_pairs <- function(f, stage = "S2", map = FALSE) { r <- lapply(names(S2_PAIRS)
   list(tests = rbindlist(lapply(r, `[[`, "tests")), map = rbindlist(lapply(r, `[[`, "map"))) }
 
 ## ---- across stages ----------------------------------------------------------------------------------------------------------------------
+## GPT G-054: the stage-2 influence conditions on the estimated theta / bbar (stage 2 takes theta from the stage-1 target FE as given), so the
+## stacked covariance and the cross-stage shape tests are conditional on theta, not full two-stage inference.
 ## dispute-level influence (rows = disputes, named; columns = coefficients): stage 1 coxph dfbeta (weighted) summed by dispute
 s1_infl <- function(m, disp) { I <- rowsum(residuals(m, type = "dfbeta", weighted = TRUE), disp, reorder = TRUE); colnames(I) <- names(coef(m)); I }
 ## stage 2: fit_mnl(vc = TRUE) keeps the dispute-summed scores and the inverse Hessian on the scaled parameters (b = par / pscale)
@@ -80,12 +82,19 @@ pair_cross <- function(b1, b2, V, lab, map = FALSE, G = PAIR_GRID()) { Q <- pair
   b1 <- unname(b1); b2 <- unname(b2); V11 <- V[1:5, 1:5]; V22 <- V[6:10, 6:10]; V12 <- V[1:5, 6:10]
   Om <- function(c) { O <- V11 + c^2 * V22 - c * (V12 + t(V12)); (O + t(O)) / 2 }
   md <- function(c) { D <- b1 - c * b2; drop(t(D) %*% solve(Om(c), D)) }
-  op <- optimize(function(t) md(exp(t)), c(-12, 12)); ch <- exp(op$minimum); T <- op$objective
-  on <- optimize(function(t) md(-exp(t)), c(-12, 12))
+  ## GPT G-052: the objective need not be unimodal in log c. Grid over log c in [-12, 12] (481 points), then a local optimize around the best
+  ## grid point; both search limits flagged (c_boundary = 1 upper: joiner surface flat relative to the initiator's; -1 lower: c -> 0)
+  gmin <- function(sg) { tt <- seq(-12, 12, by = 0.05); v <- vapply(tt, function(t) md(sg * exp(t)), 0); i <- which.min(v)
+    o <- optimize(function(t) md(sg * exp(t)), c(tt[max(1L, i - 1L)], tt[min(length(tt), i + 1L)]))
+    if (o$objective > v[i]) list(minimum = tt[i], objective = v[i]) else o }
+  op <- gmin(1); ch <- exp(op$minimum); T <- op$objective
+  on <- gmin(-1)
+  bnd <- if (op$minimum > 11.9) 1 else if (op$minimum < -11.9) -1 else 0
   h1 <- shape_of(b1, Q); h2 <- shape_of(b2, Q); g <- (b1 - ch * b2) / h1$sigma; S <- Om(ch) / h1$sigma^2; names(g) <- SURF5; dimnames(S) <- list(SURF5, SURF5)
   tests <- data.table(stage = "XSP", alt = lab, axis = c("int_shape", "c_hat", "c_boundary", "c_neg_better", "sigma1", "sigma2"), gap = NA_real_,
-                      est = c(g[["dMR"]], ch, as.numeric(op$minimum > 11), as.numeric(on$objective < T), h1$sigma, h2$sigma), se = c(sqrt(S["dMR", "dMR"]), rep(NA_real_, 5)))
-  tests <- rbind(data.table(stage = "XSPW", alt = lab, axis = "shape", gap = NA_real_, est = T, se = 4), tests)
+                      est = c(g[["dMR"]], ch, bnd, as.numeric(on$objective < T), h1$sigma, h2$sigma), se = c(sqrt(S["dMR", "dMR"]), rep(NA_real_, 5)))
+  ## GPT G-053: at either search limit the 4-df calibration does not hold; se (df) = NA there, so no regular p-value is computed downstream
+  tests <- rbind(data.table(stage = "XSPW", alt = lab, axis = "shape", gap = NA_real_, est = T, se = if (bnd == 0) 4 else NA_real_), tests)
   mp <- pair_map(g, S, G); sm <- pair_map_summary(mp)
   tests <- rbind(tests, data.table(stage = "XSPM", alt = lab, axis = names(sm), gap = NA_real_, est = unlist(sm), se = NA_real_))
   list(tests = tests, map = if (map) mp[, `:=`(pair = lab, stage = "cross")][] else NULL, b = list(b1 = b1, b2 = b2, V = V)) }

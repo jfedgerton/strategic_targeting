@@ -236,7 +236,8 @@ s1_tie_rule <- function(D, rule, key, R, PV, roles, seed = 123L) {
   tot <- tie[, .(wt = sum(w)), by = disp]   # the kept co-starter's decisions share the dispute's total weight, 1 / k each
   D <- D[!(ev_id %in% setdiff(tie$ev_id, keep))]; D[ev_id %in% keep, w := tot$wt[match(disp, tot$disp)] / tie$n_tgt[match(ev_id, tie$ev_id)]]
   if (rule == "avg") {
-    av <- tie[, .(mcs = mean(exp(Mi)), mpr = mean(exp(Ri))), by = disp]; av <- merge(av, tie[ev_id %in% keep, .(disp, ev_id)], by = "disp")
+    ## GPT G-051: average over distinct co-starters (CS), not over target decisions (tie has one row per target decision)
+    av <- CS[, .(mcs = mean(exp(Mi)), mpr = mean(exp(Ri))), by = disp]; av <- merge(av, tie[ev_id %in% keep, .(disp, ev_id)], by = "disp")
     D[, `:=`(Mi_ = PV$M[match(paste(c1, yr - 1L), pk)], Mj_ = PV$M[match(paste(c2, yr - 1L), pk)], Rj_ = R[match(paste(c2, yr - 1L), kk)])]
     sMv <- D[abs(dM) > 0.05, (Mi_ - Mj_) / dM]; S_M <- median(sMv); stopifnot(max(abs(sMv - S_M)) < 1e-6)
     sc <- tapply(R, key$year, s2_gap_scale); D <- merge(D, av[, .(ev_id, mcs, mpr)], by = "ev_id", all.x = TRUE)

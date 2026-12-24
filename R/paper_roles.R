@@ -28,8 +28,8 @@ stopifnot(all(unlist(N1) %in% names(b1)), all(unlist(N1) %in% colnames(P1$I)), a
 ## the staying-out coefficients must equal the ones written to s1_stayout_coef.csv
 cf <- fread(file.path(S1D, "s1_stayout_coef.csv")); stopifnot(max(abs(cf$est - b1[cf$term])) < 1e-10)
 ## units: war strata are disputes ("1234"), no-war strata are "n<ccode>_<year>"; stage 2 units are disputes
-u1 <- rownames(P1$I); u2 <- rownames(P2$I); stopifnot(!anyDuplicated(u1), !anyDuplicated(u2), !any(grepl("^n", u2)))
-say("stage 1: %d units (%d disputes, %d no-war state-years) | stage 2: %d disputes | shared disputes %d", length(u1), sum(!grepl("^n", u1)), sum(grepl("^n", u1)),
+u1 <- rownames(P1$I); u2 <- rownames(P2$I); stopifnot(!anyDuplicated(u1), !anyDuplicated(u2), !any(grepl("^s", u2)))
+say("stage 1: %d units (%d disputes, %d states with sampled no-war years) | stage 2: %d disputes | shared disputes %d", length(u1), sum(!grepl("^s", u1)), sum(grepl("^s", u1)),
     length(u2), length(intersect(u1, u2)))
 
 ## ---- 2. surfaces by role ------------------------------------------------------------------------------------------------------------------
@@ -48,9 +48,11 @@ PW1 <- pair_within(b1, V1, N1$coal, N1$bil, "coal-bil", "S1", map = TRUE)
 PW2 <- s2_pairs(list(b = b2, V = V2), map = TRUE)
 VS <- stack_cov(P1$I, P2$I)
 X12 <- VS[colnames(P1$I), colnames(P2$I)]; say("max |stacked cross-covariance| %.3g (from %d shared disputes)", max(abs(X12)), length(intersect(u1, u2)))
-## the stacked V11 block is the stage-1 fit's dispute (or no-war stratum) clustered covariance: equal to s1_stayout_vcov_disp.csv
-VD <- as.matrix(fread(file.path(S1D, "s1_stayout_vcov_disp.csv")), rownames = 1)
-stopifnot(max(abs(VS[unlist(N1), unlist(N1)] - VD[unlist(N1), unlist(N1)])) < 1e-6 * max(abs(VD[unlist(N1), unlist(N1)])) + 1e-10)
+## the stacked V11 block is the stage-1 fit's covariance clustered by dispute (war strata) and by state (no-war state-years; GPT G-055),
+## computed in R/s1_stayout.R from the same fit: equal by construction. This checks the stacking, not the clustering assumptions:
+## dependence across a state's war and no-war decisions, and across repeated targets, is not in the cross-stage covariance (the within-stage
+## stage-1 test uses the three-way V).
+VU <- P1$VU; stopifnot(!is.null(VU), max(abs(VS[unlist(N1), unlist(N1)] - VU[unlist(N1), unlist(N1)])) < 1e-6 * max(abs(VU[unlist(N1), unlist(N1)])) + 1e-10)
 XS <- list(); XM <- list()
 for (r in names(N1)) for (al in names(N2)) { ix <- c(N1[[r]], N2[[al]])
   x <- pair_cross(b1[N1[[r]]], b2[N2[[al]]], VS[ix, ix], paste0(r, "-", al), map = TRUE); XS[[length(XS) + 1L]] <- x$tests; XM[[length(XM) + 1L]] <- x$map }
@@ -59,7 +61,7 @@ PWT[, p := fifelse(grepl("PW$", stage), pchisq(est, se, lower.tail = FALSE), fif
 fwrite(PWT, file.path(OUT, "pairwise_tests.csv")); fwrite(rbind(PW1$map, PW2$map, rbindlist(XM)), file.path(OUT, "pairwise_maps.csv"))
 w <- PWT[axis %in% c("whole", "shape")]
 say("pairs: %s", paste(sprintf("%s %.1f p %.3g", w$alt, w$est, w$p), collapse = "; "))
-bd <- PWT[stage == "XSP" & axis == "c_boundary" & est == 1, alt]; say("shape tests at the c boundary (joiner surface flat vs the initiator's): %s", if (length(bd)) paste(bd, collapse = ", ") else "none")
+bd <- PWT[stage == "XSP" & axis == "c_boundary" & est != 0, alt]; say("shape tests at the c boundary (joiner surface flat vs the initiator's): %s", if (length(bd)) paste(bd, collapse = ", ") else "none")
 
 ## ---- 4. figure: surfaces by role ------------------------------------------------------------------------------------------------------
 SU[, panel := factor(RL[role], levels = RL)]

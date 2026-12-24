@@ -160,7 +160,8 @@ fwrite(cbind(data.table(term = names(b), est = b, se = sqrt(pmax(diag(vv$V3), 0)
                         note = fifelse(grepl("^k_", names(b)), k_note, "")), OPTS), file.path(OUT, "s1_stayout_coef.csv"))
 fwrite(as.data.table(vv$V3, keep.rownames = "term"), file.path(OUT, "s1_stayout_vcov.csv"))
 fwrite(as.data.table(vv$VD, keep.rownames = "term"), file.path(OUT, "s1_stayout_vcov_disp.csv"))
-if (opt("infl", "0") == "1") saveRDS(list(I = s1_infl(m, X$clus), b = b, V3 = vv$V3), file.path(OUT, "s1_stayout_influence.rds"))   # PI 2026-12-24 (paper roles plan): influence by dispute / no-war stratum, for cross-stage tests
+if (opt("infl", "0") == "1") { iu <- fifelse(grepl("^n", X$clus), paste0("s", X$c1), X$clus)   # GPT G-055: no-war state-years clustered by state (as the bootstrap units)
+  saveRDS(list(I = s1_infl(m, iu), b = b, V3 = vv$V3, VU = s1_vc1w(m, iu)), file.path(OUT, "s1_stayout_influence.rds")) }   # PI 2026-12-24 (paper roles plan): influence by dispute / no-war stratum, for cross-stage tests
 TYP <- SY[, .(Mi = median(Mi), Rz = 0, maj_i = 0, dem_i = 0, mid_any = 0, lnsys = median(lnsys))]; fwrite(TYP, file.path(OUT, "s1_stayout_typical.csv"))
 f45 <- function(bb, V3, VD, VT) { r3 <- s1_f45_p(s1_f45(bb[SURF], V3[SURF, SURF], dump$roles)); rd <- s1_f45_p(s1_f45(bb[SURF], VD[SURF, SURF], dump$roles))
   rt <- s1_f45_p(s1_f45(bb[SURF], VT[SURF, SURF], dump$roles))
