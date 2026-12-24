@@ -30,8 +30,9 @@
 ##   decision tier A_lead1n_dec   named measures; tie rule (each avg lowest strongest weakest central isolated, plus rand seeds MV_TIE_SEEDS,
 ##                                default none) x co-starter weight (1n, unit); avg in the between-target model only
 ##   one-at-a-time A_lead1n_one   named measures, one change from the main spec: drop dispute 31 (1900 China, 8 co-starters), no dyadic
-##                                controls; staying out also 10% and 50% sampling
-##   Sweep folders: A_lead1n, A_lead1n_t-<tie>_w-<weight>, A_lead1n_o-drop31, A_lead1n_o-ctrlnone.
+##                                controls, extreme gaps capped at the 1st / 99th percentiles (PI 2026-12-24); staying out also 10% and 50% sampling
+##   Sweep folders: A_lead1n, A_lead1n_t-<tie>_w-<weight>, A_lead1n_o-drop31, A_lead1n_o-ctrlnone, A_lead1n_o-gapscapped.
+##   Stage 2 of every sweep cell is the main model's monthly MNL (PI 2026-12-24, R/lib/s2_cell.R s2_monthly_design).
 ## Mechanics check: OUT=output_test WINDOWS="0 1" MV_MAX_CELLS=2 MV_POS="positions_core_BOOKraw_ptadesta.rds,positions_core_Graw.rds" ./run_multiverse.sh
 ## Usage: OUT=output_v5 ./run_multiverse.sh        (optional: MV_STEPS="1 2 3", MV_MODELS="A A_lead1 B C A_dispwt B_dispwt C_dispwt A_dropcoal B_dropcoal C_dropcoal A_leadonly A_leadentry", MV_WINDOWS="0 1 2 3 4 5 6", MV_MAX_CELLS=0)
 set -euo pipefail
@@ -68,13 +69,13 @@ model_dump() { local M=$1 W=$2 SM=$3; case $M in A) base_dump $W $SM;; C) echo $
 
 ## lead1n decision grid (header): configurations "tie|weight|drop|controls" of a model, and the sweep folder of one configuration
 lead1n_cfgs() { case $1 in
-    A_lead1n) echo "each|1n|none|full";;
+    A_lead1n) echo "each|1n|none|full|raw";;
     A_lead1n_dec) local c="" t_ w_; for t_ in each avg lowest strongest weakest central isolated $(for s_ in ${MV_TIE_SEEDS:-}; do printf "rand:%s " $s_; done); do
-                    for w_ in 1n unit; do [ "$t_|$w_" = "each|1n" ] || c="$c $t_|$w_|none|full"; done; done; echo $c;;
-    A_lead1n_one) echo "each|1n|31|full each|1n|none|none";;
+                    for w_ in 1n unit; do [ "$t_|$w_" = "each|1n" ] || c="$c $t_|$w_|none|full|raw"; done; done; echo $c;;
+    A_lead1n_one) echo "each|1n|31|full|raw each|1n|none|none|raw each|1n|none|full|capped";;   # PI 2026-12-24: capped = extreme gaps capped at the 1st / 99th percentiles
     *) echo none;; esac; }
-lead1n_outm() { local M=$1 CF=$2 t_ w_ d_ c_; [ "$CF" = none ] && { echo $M; return; }; IFS='|' read -r t_ w_ d_ c_ <<< "$CF"
-  case $M in A_lead1n_dec) echo ${M%_dec}_t-${t_/:/}_w-$w_;; A_lead1n_one) if [ "$d_" != none ]; then echo ${M%_one}_o-drop$d_; else echo ${M%_one}_o-ctrl$c_; fi;; *) echo $M;; esac; }
+lead1n_outm() { local M=$1 CF=$2 t_ w_ d_ c_ g_; [ "$CF" = none ] && { echo $M; return; }; IFS='|' read -r t_ w_ d_ c_ g_ <<< "$CF"
+  case $M in A_lead1n_dec) echo ${M%_dec}_t-${t_/:/}_w-$w_;; A_lead1n_one) if [ "$d_" != none ]; then echo ${M%_one}_o-drop$d_; elif [ "$c_" != full ]; then echo ${M%_one}_o-ctrl$c_; else echo ${M%_one}_o-gaps$g_; fi;; *) echo $M;; esac; }
 
 ## ---- 1. variant dumps ----
 if has 1; then
@@ -113,9 +114,9 @@ if has 2; then
     ## PI 2026-12-24 decision grid (header): one sweep folder per configuration "tie|weight|drop|controls" (lead1n_cfgs, lead1n_outm)
     for CF in $(lead1n_cfgs $M); do
       TIEARG=""; OUTM=$(lead1n_outm $M "$CF")
-      if [ "$CF" != none ]; then IFS='|' read -r t_ w_ d_ c_ <<< "$CF"
+      if [ "$CF" != none ]; then IFS='|' read -r t_ w_ d_ c_ g_ <<< "$CF"
         case $t_ in rand:*) TIEARG="--tie=rand --tie_seed=${t_#rand:}";; *) TIEARG="--tie=$t_";; esac
-        TIEARG="$TIEARG --costart_weight=$w_ --controls=$c_"; [ "$d_" = none ] || TIEARG="$TIEARG --drop_disp=$d_"
+        TIEARG="$TIEARG --costart_weight=$w_ --controls=$c_ --gaps=$g_"; [ "$d_" = none ] || TIEARG="$TIEARG --drop_disp=$d_"
       fi
       runR "measures|census|S2_SWEEP_DONE|S2_SWEEP_GAPS|Error" R/s2_05_sweep.R --build=$BLD --dump=$DP --edges_dir=$S2/edges --out=$MV/sweep/${OUTM}/w${W}_${SM} \
         --positions=$ALLPOS --design=$DES --s2alone=$S2A --cores=$CORES --max_cells=$MAXC $SPECARG $TIEARG && rc=0 || rc=$?
@@ -136,7 +137,7 @@ if has 4; then
     [ -s $DP ] || { echo "missing dump $DP (step 1, $TWF)" > $OD.err; return 1; }; [ -s $BD/s2_meta.rds ] || { echo "missing build $BD" > $OD.err; return 1; }
     [ -s $PF ] || { echo "missing positions $PF" > $OD.err; return 1; }
     local EFL=$S2/edges/edges_book_raw.rds; [[ $B0 == G* ]] && EFL=$S2/edges/grid_layers.rds   # audit A-05: the spec's edge file and every lib file
-    local S="$(h R/s2_monthly_main.R) $(for f in R/lib/s2_cf.R R/lib/s2.R R/lib/s2_fit.R R/lib/s2_cell.R R/lib/sry.R R/lib/grid.R; do h $f; done) $(h $EFL) $(h $DP) $(h $PF) $(h $O/layers_dy.rds) $(for f in $BD/*.rds; do h $f; done) $SP"
+    local S="$(h R/s2_monthly_main.R) $(for f in R/lib/s2_cf.R R/lib/s2.R R/lib/s2_fit.R R/lib/s2_cell.R R/lib/s2_pairwise.R R/lib/sry.R R/lib/grid.R; do h $f; done) $(h $EFL) $(h $DP) $(h $PF) $(h $O/layers_dy.rds) $(for f in $BD/*.rds; do h $f; done) $SP"
     if [ -s $OD/monthly_main_point.csv ] && fresh $OD/monthly_main_point.csv "$S" && [ -e $OD.ok ]; then rm -f $OD.err; return 0; fi
     rm -f $OD.ok $OD.err   # audit A-06/A-14: only a cell that finishes in this run is marked ok (and summarised)
     mkdir -p $OD; R_DATATABLE_NUM_THREADS=$(( CORES / PAR > 0 ? CORES / PAR : 1 )) Rscript R/s2_monthly_main.R --build=$BD --dump=$DP --positions=$PF --spec="$SP" --edges_dir=$S2/edges --out=$OD --B=0 --cores=1 \
@@ -166,17 +167,18 @@ if has 5; then
   DYF=$SOD/DY.rds; PSV=$(Rscript -e 'cat(as.character(packageVersion("peacesciencer")))') || die "step 5: peacesciencer not available"
   DST="$(h R/s1_dyads.R) $PSV"
   if ! { [ -s $DYF ] && fresh $DYF "$DST"; }; then runR "directed dyad-years|eligible|S1_DYADS_DONE|Error" R/s1_dyads.R --out=$DYF.tmp.rds || die "dyad-year build failed"; mv $DYF.tmp.rds $DYF; stamp $DYF "$DST"; fi
-  ## configurations: "tier|tie|weight|drop|controls|rate"
-  SO_MAIN="main|each|unit|none|full|0.25"
+  ## configurations: "tier|tie|weight|drop|controls|rate|gaps"
+  SO_MAIN="main|each|unit|none|full|0.25|raw"
   SO_NAMED=""; for t_ in each lowest strongest weakest central isolated $(for s_ in ${MV_TIE_SEEDS:-}; do printf "rand:%s " $s_; done); do
-    for w_ in 1n unit; do [ "$t_|$w_" = "each|unit" ] || SO_NAMED="$SO_NAMED decision|$t_|$w_|none|full|0.25"; done; done
-  SO_NAMED="$SO_NAMED decision|each|seq|none|full|0.25"   # PI 2026-12-24: sequential entry weight (A_leadseq frame)
-  SO_NAMED="$SO_NAMED one-at-a-time|each|unit|31|full|0.25 one-at-a-time|each|unit|none|none|0.25 one-at-a-time|each|unit|none|full|0.1 one-at-a-time|each|unit|none|full|0.5"
-  so_cell() { local W=$1 SM=$2 PF=$3 SP=$4 CF=$5; local tier t_ w_ d_ c_ r_; IFS='|' read -r tier t_ w_ d_ c_ r_ <<< "$CF"
+    for w_ in 1n unit; do [ "$t_|$w_" = "each|unit" ] || SO_NAMED="$SO_NAMED decision|$t_|$w_|none|full|0.25|raw"; done; done
+  SO_NAMED="$SO_NAMED decision|each|seq|none|full|0.25|raw"   # PI 2026-12-24: sequential entry weight (A_leadseq frame)
+  SO_NAMED="$SO_NAMED one-at-a-time|each|unit|31|full|0.25|raw one-at-a-time|each|unit|none|none|0.25|raw one-at-a-time|each|unit|none|full|0.1|raw one-at-a-time|each|unit|none|full|0.5|raw"
+  SO_NAMED="$SO_NAMED one-at-a-time|each|unit|none|full|0.25|capped"   # PI 2026-12-24: extreme gaps capped at the 1st / 99th percentiles
+  so_cell() { local W=$1 SM=$2 PF=$3 SP=$4 CF=$5; local tier t_ w_ d_ c_ r_ g_; IFS='|' read -r tier t_ w_ d_ c_ r_ g_ <<< "$CF"
     local DP; DP=$(model_dump A_lead1n $W $SM); [ "$w_" = seq ] && DP=$(model_dump A_leadseq $W $SM); local BD=$S2/builds/w${W}_${SM} EX; EX=$(base_dump $W $SM)
     local TAG; TAG=$(printf "%s" "$SP" | shasum -a 256 | cut -c1-12)
-    local CN="t-${t_/:/}_w-${w_}_d-${d_}_c-${c_}_r${r_}"; local OD=$SOD/w${W}_${SM}/$CN/$(basename $PF .rds)/$TAG
-    local A="--tie=${t_%%:*} --costart_weight=${w_/seq/1n} --controls=$c_ --none_rate=$r_ --seed=123"
+    local CN="t-${t_/:/}_w-${w_}_d-${d_}_c-${c_}_r${r_}_g-${g_}"; local OD=$SOD/w${W}_${SM}/$CN/$(basename $PF .rds)/$TAG
+    local A="--tie=${t_%%:*} --costart_weight=${w_/seq/1n} --controls=$c_ --none_rate=$r_ --gaps=$g_ --seed=123"
     [[ $t_ == rand:* ]] && A="$A --tie_seed=${t_#rand:}"; [ "$d_" = none ] || A="$A --drop_disp=$d_"
     local S="$(h R/s1_stayout.R) $(for f in R/lib/s2.R R/lib/s2_fit.R R/lib/sry.R R/lib/s2_cell.R; do h $f; done) $(h $DP) $(h $EX) $(h $PF) $(h $DYF) $BH $SP $A"
     printf "%s\t%s\n" "$OD" "$tier" >> $VIS

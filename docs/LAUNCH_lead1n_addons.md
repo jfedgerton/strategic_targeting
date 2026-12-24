@@ -44,11 +44,15 @@ OUT=output_full MV_DIR=output_full/multiverse_check CORES=8 MV_SO_PAR=8 MV_STEPS
 Expect `S2_SWEEP_DONE`, `STAYOUT_SUMMARY` and `CONSISTENCY_DONE`. Check these cells:
 - **Between targets, main measure, w1, fmid** (`multiverse_check/sweep/A_lead1n/w1_fmid/cells_*.csv`, coal−bil): S1NF material 1.10, diagonal 2.19, interaction −0.69. S1NFD (dispute SE) material SE 0.46.
 - **Between targets, drop dispute 31** (`A_lead1n_o-drop31`): material 0.99, diagonal 1.94, interaction −0.63.
+- **Stage 2 of the same cell** (PI 2026-12-24: now the main model's monthly MNL): tie to own side A 2.76, B 2.05; B tie to attacker −2.82; theta A −0.59, B −0.41. `s2_design` = `monthly`.
+- **Pairwise rows of the same cell**: `S1PW` coal-bil whole 32.2; `S2PW` B-A whole 8.1; `XSPW` shape tests bil-B 28.9, coal-B 13.8.
+- **Capped gaps** (`A_lead1n_o-gapscapped`): interaction −0.72 (z −2.65), material 1.33, diagonal 2.53.
 - **Staying out, main tier** (`multiverse_check/summary/stayout_all.csv`, `config` = `t-each_w-unit_d-none_c-full_r0.25`): material 1.19, diagonal 2.40, interaction −0.56.
 
 The check folder is separate, so delete only it afterwards: `rm -rf output_full/multiverse_check`.
 
 ## 4. Full multiverse (resumable, so rerun the same command after a stop; several days)
+Cost changed on Dec 24: every sweep cell now fits the monthly stage 2 (about 4 min a cell on one core in the cloud test, against under a minute before). Porting to Roar job arrays is the next plan.
 ```
 OUT=output_full CORES=16 MV_SO_PAR=12 MV_STEPS="1 2 4 5 3" bash run_multiverse.sh
 ```
@@ -57,7 +61,7 @@ With no `MV_MODELS`, every model runs: the earlier models (A, A_lead1, B, C and 
 - **Step 2** runs the between-target model:
   - main tier `A_lead1n` on all measures;
   - decision tier `A_lead1n_t-<tie>_w-<weight>` on the named measures (13 configurations);
-  - one-at-a-time `A_lead1n_o-drop31` and `A_lead1n_o-ctrlnone`;
+  - one-at-a-time `A_lead1n_o-drop31`, `A_lead1n_o-ctrlnone` and `A_lead1n_o-gapscapped` (gaps capped at the 1st / 99th percentiles);
   - the sequential entry frame `A_leadseq` (named measures).
 
   The main tier and the drop-31 cells also fit stage 2 alone (stages `S2ALONE` and `S2ALONEW`).

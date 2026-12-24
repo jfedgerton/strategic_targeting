@@ -8,15 +8,15 @@
 ##          [--validation=measure_validation.csv --set=all|plausible] [--chunk=50] [--cores=4] [--max_cells=0]
 suppressPackageStartupMessages({ library(data.table); library(parallel) })
 this_file <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[1]); RD <- dirname(normalizePath(this_file))
-for (f in c("s2.R", "s2_fit.R", "sry.R", "s2_cell.R", "grid.R")) source(file.path(RD, "lib", f))
+for (f in c("s2.R", "s2_fit.R", "sry.R", "s2_cell.R", "s2_pairwise.R", "grid.R")) source(file.path(RD, "lib", f))
 args <- commandArgs(trailingOnly = TRUE)
 opt <- function(name, default = NULL) { a <- grep(paste0("^--", name, "="), args, value = TRUE); if (length(a)) sub(paste0("^--", name, "="), "", a) else default }
-known <- c("build", "dump", "edges_dir", "out", "positions", "validation", "set", "chunk", "cores", "max_cells", "design", "s2alone", "specs", "tie", "tie_seed", "costart_weight", "drop_disp", "controls")
+known <- c("build", "dump", "edges_dir", "out", "positions", "validation", "set", "chunk", "cores", "max_cells", "design", "s2alone", "specs", "tie", "tie_seed", "costart_weight", "drop_disp", "controls", "gaps")
 fl <- sub("^--([a-z0-9_]+)=.*$", "\\1", args); if (any(!fl %in% known) || anyDuplicated(fl)) stop("unknown or duplicated option: ", paste(fl, collapse = " "))
 BUILD <- opt("build"); DUMPF <- opt("dump"); EDIR <- opt("edges_dir"); OUT <- opt("out"); POSF <- strsplit(opt("positions", ""), ",")[[1]]
 DESIGN <- opt("design", "ref"); stopifnot(DESIGN %in% c("ref", "C")); S2ALONE <- opt("s2alone", "0") == "1"; ONLYSPECS <- if (is.null(opt("specs"))) NULL else strsplit(opt("specs"), ";", fixed = TRUE)[[1]]   # named measures only (robustness frames)   # PI 2026-12-19: "C" = model C (pooled stage-1 dump + S2_DESIGN_C)
 CSW <- opt("costart_weight", "1n"); DROPX <- if (is.null(opt("drop_disp"))) character(0) else strsplit(opt("drop_disp"), ",")[[1]]; CTRL <- opt("controls", "full")
-stopifnot(CSW %in% c("1n", "unit"), CTRL %in% c("full", "none"))   # PI 2026-12-24 decision options (s1_options); controls = the stage-1 dyadic Z
+GAPS <- opt("gaps", "raw"); stopifnot(CSW %in% c("1n", "unit"), CTRL %in% c("full", "none"), GAPS %in% c("raw", "capped"))   # gaps (PI 2026-12-24): capped = 1st / 99th percentile cap (R/lib/s2_cell.R s1_cap_gaps / s2_cap_gaps)   # PI 2026-12-24 decision options (s1_options); controls = the stage-1 dyadic Z
 TIE <- opt("tie", "each"); TIE_SEED <- as.integer(opt("tie_seed", "123")); stopifnot(TIE %in% TIE_RULES)   # PI 2026-12-23: co-starter tie rule (lead1n frame only)
 VAL <- opt("validation"); SET <- opt("set", "all"); CHUNK <- as.integer(opt("chunk", "50")); CORES <- as.integer(opt("cores", "4")); MAXC <- as.integer(opt("max_cells", "0"))
 stopifnot(!is.null(BUILD), !is.null(DUMPF), !is.null(EDIR), !is.null(OUT), length(POSF) > 0, all(file.exists(POSF)), SET %in% c("all", "plausible"), SET == "all" || !is.null(VAL))
@@ -44,9 +44,9 @@ FPF <- c(s2_code_files(RD), script = normalizePath(this_file), s2_build_files(BU
 s2_fingerprint_check(OUT, FPF[!duplicated(names(FPF))])
 ## GPT G-041: the format string has a slot for the decision options (it had four slots for five arguments)
 ## review F10: the model settings are part of an output folder's identity (not hashed files): a folder records them once and refuses others
-mf <- file.path(OUT, "model_settings.txt"); ms <- sprintf("design=%s | s2alone=%s | specs=%s%s%s", DESIGN, S2ALONE, if (is.null(ONLYSPECS)) "all" else paste(ONLYSPECS, collapse = ";"),
+mf <- file.path(OUT, "model_settings.txt"); ms <- sprintf("design=%s | stage2=monthly | s2alone=%s | specs=%s%s%s", DESIGN, S2ALONE, if (is.null(ONLYSPECS)) "all" else paste(ONLYSPECS, collapse = ";"),
               if (identical(dump$variant, "lead1n")) sprintf(" | tie=%s%s", TIE, if (TIE == "rand") paste0(" seed=", TIE_SEED) else "") else "",
-              sprintf(" | costart_weight=%s | drop_disp=%s | controls=%s", CSW, if (length(DROPX)) paste(DROPX, collapse = ",") else "none", CTRL))
+              sprintf(" | costart_weight=%s | drop_disp=%s | controls=%s | gaps=%s", CSW, if (length(DROPX)) paste(DROPX, collapse = ",") else "none", CTRL, GAPS))
 if (file.exists(mf)) { if (!identical(readLines(mf), ms)) stop(sprintf("%s was produced with other model settings (%s); use a new --out", OUT, readLines(mf))) } else writeLines(ms, mf)
 if (!is.null(ONLYSPECS) && !any(vapply(POSF, function(f) any(ONLYSPECS %in% colnames(readRDS(f)$R)), TRUE))) stop("--specs matched no measure in the positions files")
 PLAUS <- if (SET == "plausible") { v <- fread(VAL); v[plausible == TRUE, paste(basename(file), spec_id)] } else NULL
@@ -55,19 +55,24 @@ one_cell <- function(spec, R, key, arm) {
   t0 <- proc.time()[[3]]
   r <- tryCatch({
     E <- s2_spec_edges(arm, spec, EDIR); D0 <- s1_prepare(dump, key, R); if (identical(dump$variant, "lead1n")) D0 <- s1_tie_rule(D0, TIE, key, R, PVT, dump$roles, TIE_SEED)
-    D0 <- s1_options(D0, CSW, DROPX)
-    D <- s1_add_tie(D0, E, dump$roles); X <- s2_prepare(B, key, R, E, with_c = DESIGN == "C")
+    D0 <- s1_options(D0, CSW, DROPX); if (GAPS == "capped") D0 <- s1_cap_gaps(D0, dump$roles)
+    D <- s1_add_tie(D0, E, dump$roles); X <- s2_prepare(B, key, R, E, with_c = DESIGN == "C"); ndr <- attr(X, "dropped")
     nd <- 0L; if (length(DROPD)) { nd <- X[as.character(dispnum) %in% DROPD, uniqueN(dispnum)]; X <- X[!as.character(dispnum) %in% DROPD] }
     nc <- 0L; if (DESIGN == "C") { nc <- X[!(is.finite(cO_dM) & is.finite(cO_dR)), uniqueN(dispnum)]; X <- X[is.finite(cO_dM) & is.finite(cO_dR)] }
-    o <- joint_fe_cell(D, dump, X, B$TS, design = if (DESIGN == "C") S2_DESIGN_C else S2_REF_DESIGN, s2alone = S2ALONE)
-    o[, `:=`(status = "OK", s2_rows_dropped = attr(X, "dropped"), s2_disp_dropped_variant = nd, s2_disp_no_primary_gap = nc, msg = "")]
-    o[, `:=`(tie = if (TIE == "rand") paste0("rand", TIE_SEED) else TIE, costart_weight = CSW, drop_disp = if (length(DROPX)) paste(DROPX, collapse = ",") else "none", controls = CTRL)]; o
+    if (GAPS == "capped") X <- s2_cap_gaps(X)   # after the dispute drops: the percentiles are over the fitted stage-2 rows
+    ## PI 2026-12-24: stage 2 is the main model's monthly MNL (R/lib/s2_cell.R s2_monthly_design), on the same disputes as X
+    DS2 <- if (DESIGN == "C") S2_DESIGN_C else S2_REF_DESIGN
+    MD <- s2_monthly_design(B, X, E, same_measure = identical(B$meta$poscol, spec), design = DS2)
+    o <- joint_fe_cell(D, dump, X, B$TS, design = DS2, s2alone = S2ALONE, MD = MD)
+    o[, `:=`(status = "OK", s2_rows_dropped = ndr, s2_disp_dropped_variant = nd, s2_disp_no_primary_gap = nc, msg = "")]
+    o[, `:=`(tie = if (TIE == "rand") paste0("rand", TIE_SEED) else TIE, costart_weight = CSW, drop_disp = if (length(DROPX)) paste(DROPX, collapse = ",") else "none", controls = CTRL, gaps = GAPS)]; o
   }, error = function(e) data.table(stage = NA_character_, alt = NA_character_, axis = NA_character_, gap = NA_real_, est = NA_real_, se = NA_real_,
                                     status = if (grepl("^position constant", conditionMessage(e))) "SKIPPED" else if (grepl("fit invalid|no convergence", conditionMessage(e))) "INVALID" else "ERROR",
                                     msg = conditionMessage(e)))   # SKIPPED and INVALID are final results (as in R/07); ERROR is retried once
   r[, `:=`(spec_id = spec, secs = round(proc.time()[[3]] - t0, 1))]; r
 }
 
+invisible(s2_monthly_inputs(B))   # the build's monthly files, read once before forking (PI 2026-12-24)
 n_done <- 0L
 for (pf in POSF) {
   arm <- arm_of(pf); pz <- readRDS(pf); key <- as.data.table(pz$key); specs <- colnames(pz$R)

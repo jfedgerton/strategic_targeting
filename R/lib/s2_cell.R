@@ -291,10 +291,10 @@ s2_edge_file <- function(spec, edges_dir) {
 ## tie_opp_terms(): the opposing-side term ("A:tie_sum_B", "B:tie_sum_A", "O:tie_sum_B" in the main design), NA when the design has none.
 tie_side <- function(al, own) if ((al == "B") == own) "B" else "A"
 ## a design without ties (ladder L1, L2) gives NA for every option (stopping if only some options have ties)
-tie_terms <- function(design) { if (!any(grepl("^tie_", unlist(design)))) return(setNames(rep(NA_character_, 3), c("A", "B", "O")))
-  vapply(c("A", "B", "O"), function(al) { t <- grep("^tie_", design[[al]], value = TRUE)
+tie_terms <- function(design) { if (!any(grepl("^(mean_)?tie_", unlist(design)))) return(setNames(rep(NA_character_, 3), c("A", "B", "O")))   # (mean_)? : the monthly design's mean ties (PI 2026-12-24)
+  vapply(c("A", "B", "O"), function(al) { t <- grep("^(mean_)?tie_", design[[al]], value = TRUE)
   if (length(t) > 1L) t <- grep(paste0("_", tie_side(al, TRUE), "$"), t, value = TRUE); stopifnot(length(t) == 1L); paste0(al, ":", t) }, "") }
-tie_opp_terms <- function(design) vapply(c("A", "B", "O"), function(al) { t <- grep("^tie_", design[[al]], value = TRUE)
+tie_opp_terms <- function(design) vapply(c("A", "B", "O"), function(al) { t <- grep("^(mean_)?tie_", design[[al]], value = TRUE)
   t <- setdiff(t, sub("^.:", "", tie_terms(design)[[al]])); stopifnot(length(t) <= 1L); if (length(t)) paste0(al, ":", t) else NA_character_ }, "")
 ## ---- the joint two-stage FE model on one cell ------------------------------------------------------------------------------------------
 ## returns a long table: stage-1 FE contrasts (two-way SE), stage-2 surface contrasts and theta (two-way SE conditional on bbar), counts
@@ -304,6 +304,74 @@ tie_opp_terms <- function(design) vapply(c("A", "B", "O"), function(al) { t <- g
 ## fit_mnl drops it. Same rule as R/s2_monthly_main.R (mk_bbar) and the counterfactual design (R/lib/s2_cf.R).
 bbar_table <- function(TS, b) { z <- TS[, .(dispnum, b = b[as.character(ccode)])][, .(bbar = mean(b, na.rm = TRUE)), by = dispnum]
   z[, bbar_none := as.integer(!is.finite(bbar))][bbar_none == 1L, bbar := 0]; stopifnot(!anyNA(z$bbar)); z }
+## ---- extreme-gap robustness (PI 2026-12-24, --gaps=capped; leave-one-out showed the interaction rests on US - Grenada 1983) -------------
+## Each gap is capped at its 1st and 99th percentiles over the rows of the stage that uses it, BEFORE the squares and the product are formed,
+## so an extreme target cannot carry the curvature or the interaction alone. Stage 1: dM and dR over the fitted choice-set rows (after the tie
+## rule and the decision options). Stage 2: dM_kA, dR_kA, dM_kB, dR_kB each over the onset candidate rows (one per dispute x candidate; the
+## monthly rows carry these onset gaps); model C's cO_dM, cO_dR over the disputes (one value each). Unweighted percentiles.
+GAP_CAP_P <- c(0.01, 0.99)
+cap_vec <- function(x, q) pmin(pmax(x, q[1]), q[2])
+s1_cap_gaps <- function(D, roles) { D <- copy(D); qM <- quantile(D$dM, GAP_CAP_P, names = FALSE); qR <- quantile(D$dR, GAP_CAP_P, names = FALSE)
+  n <- c(M = D[dM < qM[1] | dM > qM[2], .N], R = D[dR < qR[1] | dR > qR[2], .N])
+  D[, `:=`(dM = cap_vec(dM, qM), dR = cap_vec(dR, qR))][, `:=`(dM2 = dM^2, dR2 = dR^2, dMR = dM * dR)]
+  for (g in seq_along(roles) - 1L) for (v in c("dM", "dM2", "dR", "dR2", "dMR")) D[, paste0(v, "_", roles[g + 1]) := get(v) * (type == g)]
+  attr(D, "caps") <- c(M_lo = qM[1], M_hi = qM[2], R_lo = qR[1], R_hi = qR[2], n_M = n[["M"]], n_R = n[["R"]]); D[] }
+s2_cap_gaps <- function(X) { X <- copy(X); caps <- c()
+  for (v in c("dM_kA", "dR_kA", "dM_kB", "dR_kB")) { q <- quantile(X[[v]], GAP_CAP_P, names = FALSE); caps[[paste0(v, "_n")]] <- sum(X[[v]] < q[1] | X[[v]] > q[2]); set(X, j = v, value = cap_vec(X[[v]], q)) }
+  add_surface(X)
+  if ("cO_dM" %in% names(X)) { u <- unique(X[is.finite(cO_dM) & is.finite(cO_dR), .(dispnum, cO_dM, cO_dR)])
+    for (v in c("cO_dM", "cO_dR")) { q <- quantile(u[[v]], GAP_CAP_P, names = FALSE); set(X, j = v, value = cap_vec(X[[v]], q)) }
+    X[, `:=`(cO_dM2 = cO_dM^2, cO_dR2 = cO_dR^2, cO_dMR = cO_dM * cO_dR)] }
+  attr(X, "caps") <- unlist(caps); X }
+## ---- MONTHLY stage 2 (PI 2026-12-24: "the multiverse stages need to reflect the main ones") ------------------------------------------
+## The main model's stage 2, moved here unchanged from R/s2_monthly_main.R sections 2-3 so the main script and every sweep cell fit the same
+## model: monthly rows with live sides from the carried rosters; mean tie to each side (the measure's own edges, s2_ties, tie year = year of
+## the month - 1); log side sizes; capability share of the side joined; duration pieces; the onset dyadic design (design without the frozen
+## one-shot tie / share / size terms); availability from the build's monthly masks, originator entry only for likely-tier candidates.
+## design = S2_DESIGN_C adds model C's dispute-level cO_* terms to O (they are onset columns of X, constant within a dispute).
+mnl_avail_monthly <- function(X, alts) cbind(A = X$avail_A == 1, B = X$avail_B == 1, O = X$avail_orig == 1 & X$likely == 1)[, alts, drop = FALSE]
+S2M_DROP <- c("tie_sum_A", "tie_sum_B", "share_A", "share_B", "n_side_A", "n_side_B")
+.s2m_cache <- new.env()
+## the build's monthly files, read once per process (load before forking: every worker then shares them)
+s2_monthly_inputs <- function(B) { k <- paste(B$dir, B$window)
+  if (!exists(k, envir = .s2m_cache, inherits = FALSE)) assign(k, list(
+    ROS = as.data.table(readRDS(file.path(B$dir, "s2_rosters_carry.rds"))), DT = as.data.table(readRDS(file.path(B$dir, "s2_disputes.rds"))),
+    MON = as.data.table(readRDS(file.path(B$dir, sprintf("s2_monthly_w%d.rds", B$window))))), envir = .s2m_cache)
+  get(k, envir = .s2m_cache) }
+## X: s2_prepare() of the measure (after any dispute drops); E: the measure's edges; same_measure: the build's own measure, whose recomputed
+## ties must equal the build's (checked). Returns M (rows), DSN (design per option, without theta), n_zero (rows with an empty side), same_checked.
+s2_monthly_design <- function(B, X, E, same_measure = FALSE, design = S2_REF_DESIGN) {
+  stopifnot(!is.null(B$dir)); MI <- s2_monthly_inputs(B); ROS <- MI$ROS; DT <- MI$DT; MON <- copy(MI$MON)
+  PV <- as.data.table(B$SI$PV)[, .(ccode, year, cs = exp(M))]
+  MT <- merge(MON[, .(dispnum, ccode, m)], DT[, .(dispnum, onset_lo)], by = "dispnum")[, year_tie := s2_mk_year(onset_lo + m) - 1L]
+  TMs <- s2_ties(MT[, .(dispnum, ccode, m, year_tie)], ROS, E, B$cover)
+  MON <- merge(MON, TMs[, .(dispnum, ccode, m, ts_A = tie_sum_A, ts_B = tie_sum_B, nocov_s = tie_nocov)], by = c("dispnum", "ccode", "m"))
+  if (same_measure) { q <- MON[tie_nocov == 0]; stopifnot(all(MON$nocov_s == (MON$tie_nocov != 0)), max(abs(q$tie_sum_A - q$ts_A)) < 1e-9, max(abs(q$tie_sum_B - q$ts_B)) < 1e-9) }
+  MON[, `:=`(tie_sum_A = ts_A, tie_sum_B = ts_B, tie_nocov = as.integer(nocov_s))][, c("ts_A", "ts_B", "nocov_s") := NULL]
+  RM <- merge(ROS[, .(dispnum, m, ccode, side_rel)], DT[, .(dispnum, onset_lo)], by = "dispnum"); RM[, year := s2_mk_year(onset_lo + m) - 1L]
+  RM <- merge(RM, PV, by = c("ccode", "year"), all.x = TRUE)
+  SA <- dcast(RM[, .(n = .N, S = sum(cs, na.rm = TRUE)), by = .(dispnum, m, side_rel)], dispnum + m ~ side_rel, value.var = c("n", "S"), fill = 0)
+  onset_vars <- setdiff(unique(unlist(design)), S2M_DROP); stopifnot(all(onset_vars %in% names(X)))
+  M <- merge(MON[tie_nocov == 0, .(dispnum, ccode, m, y = y_m, avail_A, avail_B, avail_orig, tie_sum_A, tie_sum_B)],
+             X[, c("dispnum", "ccode", onset_vars), with = FALSE], by = c("dispnum", "ccode"))
+  M <- merge(M, SA, by = c("dispnum", "m"))
+  chk <- merge(M[, .(dispnum, m, ccode)], ROS[, .(dispnum, m, ccode, on = 1L)], by = c("dispnum", "m", "ccode"), all.x = TRUE); stopifnot(all(is.na(chk$on)))   # no participant in its own risk set
+  n_zero <- M[!(S_A > 0 & S_B > 0), .N]; M <- M[S_A > 0 & S_B > 0]
+  M[, `:=`(share_A_m = S_A / (S_A + S_B), share_B_m = S_B / (S_A + S_B), mean_tie_A = tie_sum_A / n_A, mean_tie_B = tie_sum_B / n_B, log_n_A = log(n_A), log_n_B = log(n_B),
+           dur0 = as.numeric(m == 0), dur1_3 = as.numeric(m >= 1 & m <= 3), dur4_12 = as.numeric(m >= 4 & m <= 12))]
+  base <- function(o) setdiff(design[[o]], S2M_DROP)
+  DSN <- list(A = c(base("A"), "mean_tie_A", "mean_tie_B", "share_A_m", "log_n_A", "log_n_B", "dur1_3", "dur4_12"),
+              B = c(base("B"), "mean_tie_B", "mean_tie_A", "share_B_m", "log_n_A", "log_n_B", "dur0", "dur1_3", "dur4_12"),
+              O = c(base("O"), "mean_tie_A", "mean_tie_B", "share_A_m", "log_n_A", "log_n_B", "dur0"))
+  stopifnot(!anyNA(M[, unique(unlist(DSN)), with = FALSE]), M[y == "orig" & likely != 1, .N] == 0L)
+  list(M = M, DSN = DSN, n_zero = n_zero, same_checked = same_measure) }
+## one monthly stage-2 fit. theta (named by target ccode) given: the joint stage 2, with bbar / bbar_none from the target side (bbar_table;
+## every dispute of M must have a row); theta NULL: stage 2 alone. w_disp: dispute weights named by dispnum (bootstrap); NULL = 1.
+s2_monthly_fit <- function(MD, TS = NULL, theta = NULL, w_disp = NULL, vc = TRUE, start_b = NULL, label = "monthly") {
+  if (!is.null(theta)) { bbt <- bbar_table(TS, theta); stopifnot(all(unique(MD$M$dispnum) %in% bbt$dispnum)); Mb <- merge(MD$M, bbt, by = "dispnum"); des <- lapply(MD$DSN, c, "bbar", "bbar_none") } else { Mb <- MD$M; des <- MD$DSN }
+  wt <- if (is.null(w_disp)) rep(1, nrow(Mb)) else unname(w_disp[as.character(Mb$dispnum)]); stopifnot(!anyNA(wt))
+  f <- fit_mnl(Mb, des, label, vc = vc, w = wt, start_b = start_b, avail = mnl_avail_monthly)
+  f$n_disp <- uniqueN(Mb$dispnum); f$n_A <- sum(Mb$y == "A"); f$n_B <- sum(Mb$y == "B"); f$n_O <- sum(Mb$y == "orig"); f$disp <- sort(unique(Mb$dispnum)); f }
 ## ---- surface tests for sweep cells (PI 2026-12-23: "the surfaces differ" is the claim the multiverse must test). Wald rows carry est = chi2,
 ## se = df (stage "S1NFW" / "S2W"); interaction rows are ordinary estimates. Stage 1: s1_f45 on the between-target fit (int and both Wald tests,
 ## by role and coal - bil). Stage 2, per option (A, B, O): blocks relational (dR, dR2, dMR), material (dM, dM2), curvature (dM2, dR2, dMR),
@@ -323,15 +391,18 @@ s2_surface_tests <- function(f, stage = "S2W") { b <- f$b; V <- f$V; out <- list
     out[[length(out) + 1L]] <- data.table(stage = "S2", alt = "B-A", axis = "int", gap = NA_real_, est = sum(a * b), se = sqrt(max(drop(t(a) %*% V %*% a), 0))) }
   for (al in names(SURF_TERMS)) { t_ <- tn(al)["dMR"]; if (t_ %in% names(b)) out[[length(out) + 1L]] <- data.table(stage = "S2", alt = al, axis = "int", gap = NA_real_, est = b[[t_]], se = sqrt(V[t_, t_])) }
   rbindlist(out) }
-joint_fe_cell <- function(D, dump, X, TS, design = S2_REF_DESIGN, fill_b = FALSE, s1t = NULL, lean = FALSE, s2alone = FALSE) {   # s2alone (PI 2026-12-19): skip the stage-2-alone fit where it would repeat another model's (same stage-2 rows and design)   # fill_b: robustness, targets without a repeat-target FE get b = 0 (the mean)
+## MD (PI 2026-12-24): the monthly stage-2 design (s2_monthly_design); given, both the joint stage 2 and the stage-2-alone fit are the main
+## model's monthly MNL (design then only selects model C's cO_* terms, which MD already carries). NULL: the legacy one-shot stage 2 (R/main_table.R, R/s2_07).
+joint_fe_cell <- function(D, dump, X, TS, design = S2_REF_DESIGN, fill_b = FALSE, s1t = NULL, lean = FALSE, s2alone = FALSE, MD = NULL) {   # s2alone (PI 2026-12-19): skip the stage-2-alone fit where it would repeat another model's (same stage-2 rows and design)   # fill_b: robustness, targets without a repeat-target FE get b = 0 (the mean)
   ch <- D[chosen == 1L]; NCH0 <- sort(table(ch$c2), decreasing = TRUE); REP <- names(NCH0)[NCH0 >= 2]
   s1 <- if (is.null(s1t)) s1_fit_fe(D, dump, names(NCH0)) else s1_fit_fe(D, dump, names(NCH0), terms = s1t); b1 <- coef(s1$m); keep <- !grepl("^tfe", names(b1)); V1 <- s1_vc2w(s1$m, s1$dd)
   bfe <- b1[!keep]; names(bfe) <- sub("^tfe", "", names(bfe)); bfe <- c(setNames(0, levels(s1$dd$tfe)[1]), bfe)   # the reference level actually used by the fit
   b <- bfe[names(bfe) %in% REP & is.finite(bfe)]; b <- pmin(pmax(b - mean(b), -5), 5)
   if (fill_b) { nt <- setdiff(as.character(unique(TS$ccode)), names(b)); b <- c(b, setNames(rep(0, length(nt)), nt)) }   # robustness (PI 2026-11-24): one-time / unchosen targets at the mean
   bb <- bbar_table(TS, b)   # PI 2026-12-23: every dispute kept (bbar 0 + bbar_none when the target side has no repeat target)
-  X1 <- merge(X, bb, by = "dispnum")
-  F_t <- fit_mnl(X1, lapply(design, function(v) c(v, "bbar", "bbar_none")), "cell")
+  if (!is.null(MD)) { F_t <- s2_monthly_fit(MD, TS, b, label = "cell_monthly"); design <- MD$DSN; NY <- c(F_t$n_A, F_t$n_B, F_t$n_O); DJS <- F_t$disp } else {
+    X1 <- merge(X, bb, by = "dispnum")
+    F_t <- fit_mnl(X1, lapply(design, function(v) c(v, "bbar", "bbar_none")), "cell"); NY <- c(sum(X1$y == "A"), sum(X1$y == "B"), sum(X1$y == "orig")); DJS <- sort(unique(X1$dispnum)) }
   sc <- rbind(surf_contrasts(F_t), surf_diag(F_t))[, .(stage = "S2", alt, axis, gap, est, se)]
   sc <- rbind(sc, s2_surface_tests(F_t))   # PI 2026-12-23: per-option blocks, B - A tests, interaction rows
   th <- data.table(stage = "S2", alt = c("A", "B", "O"), axis = "theta", gap = NA_real_, est = F_t$b[c("A:bbar", "B:bbar", "O:bbar")], se = sqrt(diag(F_t$V))[c("A:bbar", "B:bbar", "O:bbar")])
@@ -356,6 +427,12 @@ joint_fe_cell <- function(D, dump, X, TS, design = S2_REF_DESIGN, fill_b = FALSE
       bN <- coef(mN)[kN]; tn <- names(bN); rl <- sub("^.*_", "", tn); tt <- sub("_[^_]*$", "", tn)
       nf <- rbind(nf, data.table(stage = "S1NFB", alt = rl, axis = tt, gap = NA_real_, est = unname(bN), se = sqrt(pmax(diag(VN), 0))),
                       data.table(stage = "S1NFDB", alt = rl, axis = tt, gap = NA_real_, est = unname(bN), se = sqrt(pmax(diag(VD), 0)))) } }
+  pw <- NULL   # PI 2026-12-24 pairwise surface comparisons (R/lib/s2_pairwise.R): stage 1 coal - bil (three-way V), stage 2 B - A, O - A, O - B (the fit's V), and
+              # the six cross-stage shape tests (initiator type x joiner type; stacked dispute-level influence). Map summaries only (full maps: R/s2_monthly_main.R)
+  if (!lean && exists("pairs_cross")) { if (all(paste0("dMR_", c("bil", "coal")) %in% names(coef(mN)))) pw <- s1_pairs(coef(mN)[kN], VN, dump$roles)$tests
+    pw <- rbind(pw, s2_pairs(F_t)$tests)
+    xs <- tryCatch(pairs_cross(mN, D, F_t, intersect(c("bil", "coal"), dump$roles))$tests, error = function(e) { message("cross-stage pairs failed: ", conditionMessage(e)); data.table(stage = "XSPW", alt = NA_character_, axis = "failed", gap = NA_real_, est = NA_real_, se = NA_real_) })
+    pw <- rbind(pw, xs) }
   if (!lean && all(TT %in% names(D))) {   # robustness: between targets + the initiator-target composite tie
     mT <- s1_fit_nofe(D, dump, TT); VT <- s1_vc3w(mT, D); kT <- names(coef(mT)) %in% s1_terms(dump)
     nft <- rbind(s1_contrasts(coef(mT)[kT], VT[kT, kT], dump$roles)[, stage := "S1NFT"],
@@ -369,21 +446,22 @@ joint_fe_cell <- function(D, dump, X, TS, design = S2_REF_DESIGN, fill_b = FALSE
       data.table(stage = "S2C", alt = "O", axis = "MR", gap = 1, est = sum(a * F_t$b), se = sqrt(max(drop(t(a) %*% F_t$V %*% a), 0))) } else data.table(stage = "S2C", alt = "O", axis = "MR", gap = 1, est = NA_real_, se = NA_real_)
     cc <- rbind(cc, cd) }
   s2a <- if (!lean && s2alone) data.table(stage = "S2ALONE", alt = NA_character_, axis = "failed", gap = NA_real_, est = NA_real_, se = NA_real_) else NULL   # replaced below when the fit succeeds
-  F_a <- if (!lean && s2alone) tryCatch(fit_mnl(X1, design, "cell_s2alone"), error = function(e) { message("stage-2 alone failed: ", conditionMessage(e)); NULL }) else NULL   # GPT G-029: keep the joint rows
+  F_a <- if (!lean && s2alone) tryCatch(if (!is.null(MD)) s2_monthly_fit(MD, label = "cell_s2alone_monthly") else fit_mnl(X1, design, "cell_s2alone"), error = function(e) { message("stage-2 alone failed: ", conditionMessage(e)); NULL }) else NULL   # GPT G-029: keep the joint rows
   if (!is.null(F_a)) { sea <- sqrt(diag(F_a$V))
     s2a <- rbind(rbind(surf_contrasts(F_a), surf_diag(F_a))[, .(stage = "S2ALONE", alt, axis, gap, est, se)],
                  data.table(stage = "S2ALONE", alt = c("A", "B", "O"), axis = "tie_sum", gap = NA_real_, est = unname(F_a$b[tq]), se = unname(sea[tq])),
                  data.table(stage = "S2ALONE", alt = c("A", "B", "O"), axis = "tie_opp", gap = NA_real_, est = unname(ifelse(is.na(to), NA_real_, F_a$b[to])), se = unname(ifelse(is.na(to), NA_real_, sea[to]))))
     ## PI 2026-12-24: the stage-2-only model set gets the same surface tests as the joint stage 2 (S2ALONEW Wald rows; int rows S2ALONE)
     swa <- s2_surface_tests(F_a); swa[, stage := fifelse(stage == "S2W", "S2ALONEW", "S2ALONE")]; s2a <- rbind(s2a, swa)
+    if (exists("s2_pairs")) s2a <- rbind(s2a, s2_pairs(F_a, "S2ALONE")$tests)   # PI 2026-12-24: within-model pairs of the stage-2-only model
     if ("cO_dM" %in% design$O) for (ax in c("M", "R")) for (sg in c(1, -1)) { tt <- paste0("O:cO_d", ax, c("", "2"))
       a <- setNames(numeric(length(F_a$b)), names(F_a$b)); if (!all(tt %in% names(a))) next; a[tt[1]] <- sg; a[tt[2]] <- 1
       s2a <- rbind(s2a, data.table(stage = "S2ALONEC", alt = "O", axis = ax, gap = sg, est = sum(a * F_a$b), se = sqrt(max(drop(t(a) %*% F_a$V %*% a), 0)))) }
     td <- paste0("O:cO_", names(S1_DIAG)); if ("cO_dM" %in% design$O && all(td %in% names(F_a$b))) { a <- setNames(numeric(length(F_a$b)), names(F_a$b)); a[td] <- S1_DIAG
       s2a <- rbind(s2a, data.table(stage = "S2ALONEC", alt = "O", axis = "MR", gap = 1, est = sum(a * F_a$b), se = sqrt(max(drop(t(a) %*% F_a$V %*% a), 0)))) } }
-  out <- rbind(s1_contrasts(b1[keep], V1[keep, keep], dump$roles), s1_diff_contrasts(b1[keep], V1[keep, keep], dump$roles), nf, nft, sc, th, tie, cc, s2a)
-  out[, `:=`(n_s1_events = nrow(ch), n_s2_rows = F_t$n, n_s2_A = sum(X1$y == "A"), n_s2_B = sum(X1$y == "B"), n_s2_O = sum(X1$y == "orig"))]
-  setattr(out, "disp_joint", sort(unique(X1$dispnum)))   # the joint model's disputes (all, since 2026-12-23); main_table fits stage 2 alone on these
+  out <- rbind(s1_contrasts(b1[keep], V1[keep, keep], dump$roles), s1_diff_contrasts(b1[keep], V1[keep, keep], dump$roles), nf, nft, sc, th, tie, cc, s2a, pw)
+  out[, `:=`(n_s1_events = nrow(ch), n_s2_rows = F_t$n, n_s2_A = NY[1], n_s2_B = NY[2], n_s2_O = NY[3], s2_design = if (is.null(MD)) "oneshot" else "monthly")]
+  setattr(out, "disp_joint", DJS)   # the joint model's disputes (all, since 2026-12-23); main_table fits stage 2 alone on these
   out
 }
 
@@ -440,7 +518,7 @@ s2_base <- function(build_dir) {
     X <- X[!dispnum %in% bad_o] }
   ROS <- as.data.table(readRDS(file.path(build_dir, "s2_rosters_carry.rds")))
   E <- as.data.table(readRDS(file.path(build_dir, "s2_main_edges.rds")))
-  list(meta = META, window = W, X = X, dropped_unlikely_orig = bad_o, SI = readRDS(file.path(build_dir, "s2_surface_inputs.rds")), row0 = ONE[, .(dispnum, ccode, onset_year)],
+  list(dir = build_dir, meta = META, window = W, X = X, dropped_unlikely_orig = bad_o, SI = readRDS(file.path(build_dir, "s2_surface_inputs.rds")), row0 = ONE[, .(dispnum, ccode, onset_year)],
        R0 = ROS[m == 0L], cover = if (!is.null(META$cover)) sort(META$cover) else { warning("build predates META$cover; using main-edge years"); sort(unique(E$year)) }, TS = CL[baseline == TRUE & side_rel == "B", .(dispnum, ccode)], main_edges = E)
 }
 
@@ -458,6 +536,6 @@ s2_fingerprint_check <- function(out, files) {   # files: named character vector
   fwrite(cur, paste0(f, ".tmp"), sep = "\t"); if (!file.rename(paste0(f, ".tmp"), f)) stop("could not write ", f)
   invisible(cur)
 }
-s2_code_files <- function(rd) c(lib_s2 = file.path(rd, "lib", "s2.R"), lib_s2_fit = file.path(rd, "lib", "s2_fit.R"), lib_sry = file.path(rd, "lib", "sry.R"), lib_s2_cell = file.path(rd, "lib", "s2_cell.R"), lib_grid = file.path(rd, "lib", "grid.R"))   # grid.R rebuilds grid ties at run time (audit 2026-11-24)
+s2_code_files <- function(rd) c(lib_s2 = file.path(rd, "lib", "s2.R"), lib_s2_fit = file.path(rd, "lib", "s2_fit.R"), lib_sry = file.path(rd, "lib", "sry.R"), lib_s2_cell = file.path(rd, "lib", "s2_cell.R"), lib_s2_pairwise = file.path(rd, "lib", "s2_pairwise.R"), lib_grid = file.path(rd, "lib", "grid.R"))   # grid.R rebuilds grid ties at run time (audit 2026-11-24)
 s2_build_files <- function(bd, tag) { f <- sort(list.files(bd, pattern = "\\.rds$", full.names = TRUE)); setNames(f, paste0(tag, ":", basename(f))) }
 s2_write_atomic <- function(x, f) { fwrite(x, paste0(f, ".tmp")); if (!file.rename(paste0(f, ".tmp"), f)) stop("could not write ", f) }

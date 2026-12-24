@@ -8,7 +8,7 @@ S2_CATS_FIT <- c(A = "A", B = "B", O = "orig")
 ## A: at W = 0 available in every month (s2_mask: no window), so every row; at W >= 1 only if the dispute runs past month W (audit 2026-11-24)
 mnl_avail <- function(X, alts) cbind(A = if (W_REF == 0L) rep(TRUE, nrow(X)) else X$H > W_REF, B = rep(TRUE, nrow(X)), O = rep(W_REF >= 1L, nrow(X)) & X$likely == 1)[, alts, drop = FALSE]
 
-fit_mnl <- function(X, design, label = "", vc = TRUE, w = NULL, start = NULL, start_b = NULL) {   # start_b: warm start from coefficients on the original scale (e.g. the point fit), used by bootstrap refits
+fit_mnl <- function(X, design, label = "", vc = TRUE, w = NULL, start = NULL, start_b = NULL, avail = NULL) {   # avail (PI 2026-12-24): availability function(X, alts); NULL = mnl_avail (one-shot); the monthly stage 2 passes mnl_avail_monthly (R/lib/s2_cell.R)   # start_b: warm start from coefficients on the original scale (e.g. the point fit), used by bootstrap refits
   if (is.null(w)) w <- rep(1, nrow(X)); stopifnot(length(w) == nrow(X), all(w >= 0))
   if (W_REF == 0L && "O" %in% names(design)) { stopifnot(!any(X$y == "orig")); design$O <- NULL }   # W = 0: no originator alternative (s2_mask); O quantities come out NA (audit 2026-11-24)
   drops <- list()
@@ -20,8 +20,8 @@ fit_mnl <- function(X, design, label = "", vc = TRUE, w = NULL, start = NULL, st
   Z <- lapply(design, function(vs) cbind(1, sweep(sweep(as.matrix(X[, ..vs]), 2, m[vs]), 2, s[vs], "/")))
   alts <- names(design)
   Y <- sapply(alts, function(al) as.numeric(X$y == S2_CATS_FIT[[al]])); if (!is.matrix(Y)) Y <- matrix(Y, ncol = length(alts), dimnames = list(NULL, alts))
-  AV <- mnl_avail(X, alts)
-  if (any(Y == 1 & !AV)) stop(sprintf("%s: an observed outcome is unavailable under the one-shot mask (%d rows)", label, sum(Y == 1 & !AV)))
+  if (is.null(avail)) avail <- mnl_avail; AV <- avail(X, alts)
+  if (any(Y == 1 & !AV)) stop(sprintf("%s: an observed outcome is unavailable under the availability mask (%d rows)", label, sum(Y == 1 & !AV)))
   k <- vapply(Z, ncol, 0L); idx <- split(seq_len(sum(k)), factor(rep(alts, k), levels = alts))
   util <- function(p) sapply(alts, function(al) drop(Z[[al]] %*% p[idx[[al]]]))
   probs <- function(U) { U[!AV] <- -Inf; mx <- pmax(0, apply(U, 1, max)); E <- exp(U - mx); den <- exp(-mx) + rowSums(E); list(P = E / den, lse = mx + log(den)) }
@@ -62,12 +62,13 @@ fit_mnl <- function(X, design, label = "", vc = TRUE, w = NULL, start = NULL, st
     if (n_neg) V <- e$vectors %*% diag(pmax(e$values, 0)) %*% t(e$vectors)
     dimnames(V) <- list(nm, nm); attr(V, "n_neg") <- n_neg; attr(V, "neg_share") <- neg_mass; attr(V, "eig_raw") <- e$values
   }
-  list(b = b, V = V, ll = -f0, drops = drops, n = nrow(X), n_eff = sum(w), gmax = gmax, design = design, center = m, scale = s, cond = cond, par_scaled = p)
+  list(b = b, V = V, ll = -f0, drops = drops, n = nrow(X), n_eff = sum(w), gmax = gmax, design = design, center = m, scale = s, cond = cond, par_scaled = p, avail = avail,
+       scores_disp = if (vc) rowsum(Sc, X$dispnum) else NULL, Hinv = if (vc) Hi else NULL, pscale = sc)   # dispute-summed scores and Hinv on the scaled parameters (b = par / pscale): cross-stage stacked covariance (s2_pair_cross)
 }
 
 ## predicted probabilities from raw covariates (GPT P2-9): U_a = alpha_mean + sum_j beta_j (x_j - m_j); unavailable alternatives get 0
 mnl_predict <- function(f, X, b = f$b) {
-  alts <- names(f$design); AV <- mnl_avail(X, alts)
+  alts <- names(f$design); AV <- (if (is.null(f$avail)) mnl_avail else f$avail)(X, alts)
   U <- sapply(alts, function(al) { vs <- f$design[[al]]; bb <- b[paste0(al, ":", vs)]
     b[[paste0(al, ":(int@mean)")]] + if (length(vs)) drop(sweep(as.matrix(X[, ..vs]), 2, f$center[vs]) %*% bb) else 0 })
   if (!is.matrix(U)) U <- matrix(U, ncol = length(alts), dimnames = list(NULL, alts))

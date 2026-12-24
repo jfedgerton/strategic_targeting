@@ -147,7 +147,7 @@ if (nrow(L1)) for (i in seq_len(nrow(SURF))) { q <- SURF[i]; w <- q$axis %in% c(
     SB[[length(SB) + 1L]] <- x[, .(model_set = "between targets", se_type = sv, quantity = q$quantity, n_cells = .N, share_sig_main_sign = mean(sig),
                                    share_sig_opposite = mean(wrong), median_est = median(est)), by = .(tier, option)] } }
 if (!is.null(SOF) && file.exists(SOF)) { SO <- fread(SOF)[alt == "coal-bil"]
-  SO[, option := fifelse(tier == "main", "tie each, weight unit", sub("t-each_w-seq_d-none", "frame-leadseq", sub("t-rand[0-9]+", "t-rand", sub("_c-full_r0.25$", "", config))))]
+  SO[, option := fifelse(tier == "main", "tie each, weight unit", sub("t-each_w-seq_d-none", "frame-leadseq", sub("t-rand[0-9]+", "t-rand", sub("_g-raw$", "", sub("_c-full_r0.25(_g-raw)?$", "", config)))))]
   for (i in seq_len(nrow(SURF))) { q <- SURF[i]
     x <- SO[axis == q$axis & (is.na(q$gap) | gap == q$gap) & is.finite(est)]; if (!nrow(x)) next
     for (sv in c("three-way", "dispute + target", "dispute")) { y <- copy(x)

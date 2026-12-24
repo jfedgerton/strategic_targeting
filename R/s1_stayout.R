@@ -27,25 +27,26 @@
 ##   share_wald_p05 for Wald rows).
 ## Usage: Rscript R/s1_stayout.R --dump=<lead1n dump> --positions=<positions rds> --spec=<measure> --build=<stage-2 build (capability shares)>
 ##          --dyads=<DY.rds> --out=<folder> [--exclude_dump=<per-event onset dump>] [--none_rate=0.25] [--seed=123] [--tie=each] [--tie_seed=123]
-##          [--costart_weight=1n|unit] [--drop_disp=31] [--controls=full|none] [--B=0] [--boot_seed=123] [--cores=1]
+##          [--costart_weight=1n|unit] [--drop_disp=31] [--controls=full|none] [--export=<rds> [--export_k=20]] [--B=0] [--boot_seed=123] [--cores=1]
 suppressPackageStartupMessages({ library(data.table); library(survival) })
 this_file <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[1]); RD <- dirname(normalizePath(this_file))
 for (f in c("s2.R", "s2_fit.R", "sry.R", "s2_cell.R")) source(file.path(RD, "lib", f))
 args <- commandArgs(trailingOnly = TRUE)
 opt <- function(name, default = NULL) { a <- grep(paste0("^--", name, "="), args, value = TRUE); if (length(a)) sub(paste0("^--", name, "="), "", a) else default }
-known <- c("dump", "positions", "spec", "build", "dyads", "out", "exclude_dump", "none_rate", "seed", "tie", "tie_seed", "costart_weight", "drop_disp", "controls", "B", "boot_seed", "cores")
+known <- c("dump", "positions", "spec", "build", "dyads", "out", "exclude_dump", "export", "export_k", "none_rate", "seed", "tie", "tie_seed", "costart_weight", "drop_disp", "controls", "gaps", "B", "boot_seed", "cores")
 fl <- sub("^--([A-Za-z0-9_]+)=.*$", "\\1", args); if (any(!fl %in% known) || anyDuplicated(fl)) stop("unknown or duplicated option: ", paste(fl, collapse = " "))
-DUMPF <- opt("dump"); POSF <- opt("positions"); SPEC <- opt("spec"); BUILD <- opt("build"); DYF <- opt("dyads"); OUT <- opt("out"); EXF <- opt("exclude_dump")
+DUMPF <- opt("dump"); POSF <- opt("positions"); SPEC <- opt("spec"); BUILD <- opt("build"); DYF <- opt("dyads"); OUT <- opt("out"); EXF <- opt("exclude_dump"); EXPF <- opt("export"); EXK <- as.integer(opt("export_k", "20"))
 RATE <- as.numeric(opt("none_rate", "0.25")); SEED <- as.integer(opt("seed", "123"))
 TIE <- opt("tie", "each"); TIE_SEED <- as.integer(opt("tie_seed", "123"))
 CSW <- opt("costart_weight", "1n"); DROPX <- if (is.null(opt("drop_disp"))) character(0) else strsplit(opt("drop_disp"), ",")[[1]]; CTRL <- opt("controls", "full")
+GAPS <- opt("gaps", "raw")   # PI 2026-12-24: capped = dM, dR capped at their 1st / 99th percentiles over the design rows (war and sampled no-war), before squares and products
 NB <- as.integer(opt("B", "0")); BSEED <- as.integer(opt("boot_seed", "123")); CORES <- as.integer(opt("cores", "1"))
 stopifnot(!is.null(DUMPF), !is.null(POSF), !is.null(SPEC), !is.null(BUILD), !is.null(DYF), !is.null(OUT), RATE > 0, RATE <= 1,
-          TIE %in% setdiff(TIE_RULES, "avg"), CSW %in% c("1n", "unit"), CTRL %in% c("full", "none"), NB >= 0L, CORES >= 1L, is.null(EXF) || file.exists(EXF))
+          TIE %in% setdiff(TIE_RULES, "avg"), CSW %in% c("1n", "unit"), CTRL %in% c("full", "none"), GAPS %in% c("raw", "capped"), NB >= 0L, CORES >= 1L, is.null(EXF) || file.exists(EXF))
 dir.create(OUT, showWarnings = FALSE, recursive = TRUE)
 say <- function(...) { s <- sprintf("[%s] %s", format(Sys.time(), "%H:%M:%S"), sprintf(...)); cat(s, "\n"); cat(s, "\n", file = file.path(OUT, "s1_stayout.log"), append = TRUE) }
 OPTS <- data.table(tie = if (TIE == "rand") paste0("rand", TIE_SEED) else TIE, costart_weight = CSW, drop_disp = if (length(DROPX)) paste(DROPX, collapse = ",") else "none",
-                   controls = CTRL, none_rate = RATE, seed = SEED, exclude_dump = !is.null(EXF))
+                   controls = CTRL, gaps = GAPS, none_rate = RATE, seed = SEED, exclude_dump = !is.null(EXF))
 say("options: %s", paste(names(OPTS), unlist(OPTS), sep = "=", collapse = " | "))
 
 ## ---- 1. inputs and decisions ---------------------------------------------------------------------------------------------------------
@@ -96,6 +97,9 @@ XW <- merge(merge(CH[, .(sid = paste0("e", ev_id), ev_id, c1, yr, ch_c2 = c2, ch
 XN <- merge(NONE[, .(sid = paste0("n", c1, "_", yr), c1, yr, ch_c2 = NA_integer_, ch_type = NA_integer_, wt = 1 / RATE, clus = paste0("n", c1, "_", yr), bunit = paste0("s", c1))],
             DYN[, ..cols], by = c("c1", "yr"), allow.cartesian = TRUE)
 X <- rbind(XW, XN, use.names = TRUE)
+if (GAPS == "capped") { qM <- quantile(X$dM, GAP_CAP_P, names = FALSE); qR <- quantile(X$dR, GAP_CAP_P, names = FALSE)
+  say("gaps capped at the 1st / 99th percentiles of the design rows: dM [%.3f, %.3f] (%d rows), dR [%.3f, %.3f] (%d rows)", qM[1], qM[2], X[dM < qM[1] | dM > qM[2], .N], qR[1], qR[2], X[dR < qR[1] | dR > qR[2], .N])
+  X[, `:=`(dM = cap_vec(dM, qM), dR = cap_vec(dR, qR))] }
 X <- rbind(copy(X)[, alt := 1L], copy(X)[, alt := 2L])          # 1 = attack alone, 2 = attack in a coalition
 S0 <- unique(X[, .(sid, c1, yr, ch_c2, ch_type, wt, clus, bunit)])[, `:=`(c2 = 0L, dM = 0, dR = 0, alt = 0L)]; for (z in ZC) S0[, (z) := 0]
 X <- rbind(X, S0, use.names = TRUE)
@@ -113,6 +117,29 @@ say("rows %s in %d strata (%d war decisions, %d no-war)", format(nrow(X), big.ma
 SURF <- as.vector(outer(c("dM", "dM2", "dR", "dR2", "dMR"), c("bil", "coal"), paste, sep = "_"))
 INIT <- as.vector(outer(c("k", "Mi", "Rz", "maj_i", "dem_i", "mid_any", "lnsys"), c("bil", "coal"), paste, sep = "_"))
 f <- as.formula(paste("Surv(tt, chosen) ~", paste(c(SURF, ZF, INIT), collapse = " + "), "+ strata(sid)"))
+## ---- 4b. export for the joint Bayesian model (--export; PI 2026-12-24, plan "Joint Bayesian ladder") ----------------------------------------
+## Alternative sampling within each stratum and attack type: EXACTLY K target rows per type (K = --export_k, default 20; all rows when fewer),
+## the chosen target counted among them when it is of that type; the stay-out row always kept. The set size then never depends on which
+## alternative was chosen, so McFadden's positive-conditioning property holds, and the correction is log(J_g / K_g) on every target row of
+## type g (J_g = the stratum's candidate targets, K_g = rows kept), 0 on the stay-out row. Seed --seed. The full-design fit below is unchanged.
+if (!is.null(EXPF)) {
+  set.seed(SEED); XE <- copy(X)
+  XE[alt > 0L, `:=`(Jg = .N, kg = min(EXK, .N)), by = .(sid, alt)]
+  XE[alt > 0L, keep := { k <- logical(.N); ch <- which(chosen == 1L); oth <- which(chosen == 0L); need <- kg[1] - length(ch)
+    k[ch] <- TRUE; if (need > 0L) k[oth[if (length(oth) <= need) seq_along(oth) else sort(sample.int(length(oth), need))]] <- TRUE; k }, by = .(sid, alt)]
+  XE[alt == 0L, `:=`(keep = TRUE, Jg = 1L, kg = 1L)]
+  XE <- XE[keep == TRUE][, samp_off := log(Jg / kg)][, keep := NULL]
+  stopifnot(XE[, sum(chosen), by = sid][, all(V1 == 1L)], XE[alt > 0L, .N, by = .(sid, alt)][, all(N == pmin(EXK, N))],
+            XE[alt > 0L & chosen == 1L, all(kg >= 1L)], all(is.finite(XE$samp_off)))
+  ## check: the sampled design with the correction recovers the full-design fit of the surface terms (to sampling noise)
+  fE <- as.formula(paste("Surv(tt, chosen) ~", paste(c(SURF, ZF, INIT), collapse = " + "), "+ offset(samp_off) + strata(sid)"))
+  mE <- coxph(fE, data = XE, weights = wt, method = "breslow", control = coxph.control(iter.max = 60))
+  saveRDS(list(X = XE[, c("sid", "c1", "c2", "yr", "alt", "chosen", "wt", "clus", "samp_off", SURF, ZF, INIT), with = FALSE], SURF = SURF, ZC = ZF, INIT = INIT,
+               K = EXK, opts = OPTS, b_sampled = coef(mE), spec = SPEC, dump = basename(DUMPF)), EXPF)
+  say("export: %d of %d rows kept (%d per type and stratum), %s; sampled-design fit, coal-bil diagonal %.2f (full design below)", nrow(XE), nrow(X), EXK, EXPF,
+      s1_f45(coef(mE)[SURF], NULL, dump$roles)[alt == "coal-bil" & axis == "MR", est])
+}
+
 fit <- function(dat, wv, init = NULL, fo = f) { w_ <- character(0); fl <- fo; environment(fl) <- environment()
   m <- withCallingHandlers(if (is.null(init)) coxph(fl, data = dat, weights = wv, method = "breslow", control = coxph.control(iter.max = 60))
                            else coxph(fl, data = dat, weights = wv, method = "breslow", init = init, control = coxph.control(iter.max = 60)),

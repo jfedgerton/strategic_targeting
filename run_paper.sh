@@ -207,12 +207,15 @@ if has 10; then
   for SM in fmid mid; do
     BDM=$PP/builds/w${WINDOW_MAIN}_${SM}; DPM=$DUMPS/long_init_bon$(wtag $WINDOW_MAIN)_relyear_${SM}.rds; OM=$PP/monthly_main/$SM
     [ -s $BDM/s2_meta.rds ] && [ -s $DPM ] || die "step 10: missing build $BDM or dump $DPM"
-    MMS="$(h R/s2_monthly_main.R) $(h R/lib/s2.R) $(h R/lib/s2_fit.R) $(h R/lib/s2_cell.R) $(h R/lib/sry.R) $(for f in $BDM/*.rds; do h $f; done) $(for f in $S2/edges/edges_book_raw.rds $S2/edges/edges_book_c12.rds; do [ -s $f ] && h $f; done) $(h $DPM) $(h $MAINF) B$B_MAIN TW$TWOWAY $(if [ "$TWOWAY" = 1 ]; then echo "$(h R/lib/s2_cf.R) $(h $O/layers_dy.rds)"; fi)"   # G-035: every build file and the BOOK edge files; two-way inputs
+    MMS="$(h R/s2_monthly_main.R) $(h R/lib/s2.R) $(h R/lib/s2_fit.R) $(h R/lib/s2_cell.R) $(h R/lib/s2_pairwise.R) $(h R/lib/sry.R) $(for f in $BDM/*.rds; do h $f; done) $(for f in $S2/edges/edges_book_raw.rds $S2/edges/edges_book_c12.rds; do [ -s $f ] && h $f; done) $(h $DPM) $(h $MAINF) B$B_MAIN TW$TWOWAY $(if [ "$TWOWAY" = 1 ]; then echo "$(h R/lib/s2_cf.R) $(h $O/layers_dy.rds)"; fi)"   # G-035: every build file and the BOOK edge files; two-way inputs
     if [ -s $OM/monthly_main_table.csv ] && fresh $OM/monthly_main_table.csv "$MMS"; then say "monthly main $SM up to date (skipped)"; continue; fi
     runR "point:|monthly rows|monthly ties|bootstrap:|two-way|MONTHLY_MAIN_DONE|Error" R/s2_monthly_main.R --build=$BDM --dump=$DPM --positions=$MAINF --spec="$MAIN_SPEC" \
       --edges_dir=$S2/edges --out=$OM --B=$B_MAIN --cores=$CORES_MAIN --twoway=$TWOWAY --layers=$O/layers_dy.rds || die "monthly main $SM failed"
     stamp $OM/monthly_main_table.csv "$MMS"
   done
+  ## PI 2026-12-24: pairwise attack-surface figure and table (R/fig_pairwise.R) from each sample's pairwise_tests.csv / pairwise_maps.csv
+  for SM in fmid mid; do OM=$PP/monthly_main/$SM
+    runR "FIG_PAIRWISE_DONE|Error" R/fig_pairwise.R --in=$OM --out=$OM || die "pairwise figure $SM failed"; done
   say "10 main two-stage model (monthly stage 2, two-way $TWOWAY) done ($PP/monthly_main)"
   ## PI 2026-12-24: staying-out model (R/s1_stayout.R) on the main frame and measure. Main: unit weights with the dispute x state bootstrap
   ## (B_SO draws, default 1000, seed 123); beside it the 1/n point fit. The no-war sample excludes the per-event onset dump's state-years.
