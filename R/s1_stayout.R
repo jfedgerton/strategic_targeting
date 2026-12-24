@@ -23,6 +23,7 @@ args <- commandArgs(trailingOnly = TRUE)
 opt <- function(name, default = NULL) { a <- grep(paste0("^--", name, "="), args, value = TRUE); if (length(a)) sub(paste0("^--", name, "="), "", a) else default }
 DUMPF <- opt("dump"); POSF <- opt("positions"); SPEC <- opt("spec"); BUILD <- opt("build"); DYF <- opt("dyads"); OUT <- opt("out")
 RATE <- as.numeric(opt("none_rate", "0.25")); SEED <- as.integer(opt("seed", "123"))
+CSW <- opt("costart_weight", "1n"); stopifnot(CSW %in% c("1n", "unit"))   # PI 2026-12-23: unit = each co-starter's state-year decision at full weight
 TIE <- opt("tie", "each"); TIE_SEED <- as.integer(opt("tie_seed", "123"))   # PI 2026-12-23: co-starter tie rule; avg has no single initiator state, so not here
 NB <- as.integer(opt("B", "0")); BSEED <- as.integer(opt("boot_seed", "123")); CORES <- as.integer(opt("cores", "1")); stopifnot(NB >= 0L, CORES >= 1L)
 stopifnot(!is.null(DUMPF), !is.null(POSF), !is.null(SPEC), !is.null(BUILD), !is.null(DYF), !is.null(OUT), RATE > 0, RATE <= 1)
@@ -37,12 +38,13 @@ DY <- as.data.table(readRDS(DYF)$DY); stopifnot(all(DY$ty == DY$yr - 1L), !anyDu
 D0 <- s1_prepare(dump, key, R)
 stopifnot(TIE %in% setdiff(TIE_RULES, "avg"), TIE == "each" || dump$variant == "lead1n")
 D0 <- s1_tie_rule(D0, TIE, key, R, PV, dump$roles, TIE_SEED)
+if (CSW == "unit") { stopifnot(TIE == "each"); D0[, w := w * n_start] }   # undo the 1/n of the lead1n frame
 pk <- paste(PV$ccode, PV$year); kk <- paste(key$ccode, key$year)
 Mof <- function(c, y) PV$M[match(paste(c, y), pk)]; Rof <- function(c, y) R[match(paste(c, y), kk)]
 sMv <- D0[abs(dM) > 0.05, (Mof(c1, yr - 1L) - Mof(c2, yr - 1L)) / dM]; S_M <- median(sMv); stopifnot(max(abs(sMv - S_M)) < 1e-6)
 sc <- tapply(R, key$year, s2_gap_scale)
 CH <- unique(D0[chosen == 1L, .(ev_id, c1, c2, yr, type, w, disp)]); stopifnot(!anyDuplicated(CH$ev_id))
-say("tie rule %s%s", TIE, if (TIE == "rand") sprintf(" (seed %d)", TIE_SEED) else "")
+say("co-starter weight %s", CSW); say("tie rule %s%s", TIE, if (TIE == "rand") sprintf(" (seed %d)", TIE_SEED) else "")
 say("main frame %s: %d initiation decisions (%d coalition); S_M %.4f", basename(DUMPF), nrow(CH), CH[type == 1L, .N], S_M)
 
 ## ---- 2. dyad-year rows with gaps and controls --------------------------------------------------------------------------------------------
