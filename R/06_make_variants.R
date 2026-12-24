@@ -19,7 +19,7 @@ args <- commandArgs(trailingOnly = TRUE)
 stopifnot(length(args) >= 3)
 IN <- args[1]; OUT <- args[2]
 opt <- function(name, default) { a <- grep(paste0("^--", name, "="), args, value = TRUE); if (length(a)) sub(paste0("^--", name, "="), "", a) else default }
-VAR <- opt("variant", ""); stopifnot(VAR %in% c("aggr", "expdef", "drop", "dropside", "sample", "initiators", "count", "dispwt", "dropcoal", "pool", "leadonly", "leadentry", "lead1"))
+VAR <- opt("variant", ""); stopifnot(VAR %in% c("aggr", "expdef", "drop", "dropside", "sample", "initiators", "count", "dispwt", "dropcoal", "pool", "leadonly", "leadentry", "lead1", "lead1n"))
 logf <- function(...) cat(sprintf("[%s] ", format(Sys.time(), "%H:%M:%S")), sprintf(...), "\n", sep = "")
 d <- readRDS(IN); D <- as.data.table(d$D)
 stopifnot(all(c("ev_id", "chosen", "type", "c1", "c2", "yr", "disp") %in% names(D)))
@@ -227,7 +227,7 @@ if (VAR == "dropcoal") {
 ## A "lead" event is a COW originator's targeting event (orig_joiner == FALSE); window-promoted co-originators (orig_joiner == TRUE) are stage-2
 ## originator entries and are dropped from stage 1 here (double counting, audit P1/P2). The coalition flag (type) is the dump's own: a partner on
 ## the initiating side within the dump's window of onset (the onset-window sweep is the windows dimension).
-if (VAR %in% c("leadonly", "leadentry", "lead1")) {
+if (VAR %in% c("leadonly", "leadentry", "lead1", "lead1n")) {
   stopifnot("orig_joiner" %in% names(D), identical(d$roles, c("bil", "coal")), all(D$type %in% 0:1))
   ch0 <- unique(D[chosen == 1L, .(ev_id, disp, yr, c1, c2, type, w, orig_joiner)]); stopifnot(!anyDuplicated(ch0$ev_id), !anyNA(ch0$orig_joiner))
   lead <- ch0[orig_joiner == FALSE]
@@ -243,7 +243,22 @@ if (VAR %in% c("leadonly", "leadentry", "lead1")) {
     lead <- lead[order(yr, c1, c2, ev_id)][, .SD[1], by = disp]; stopifnot(!anyDuplicated(lead$disp))
     logf("lead1: %d dispute(s) with several COW-originator events; kept the earliest by (year, initiator, target)", nml)
   }
+  if (VAR == "lead1n") {
+    ## PI 2026-12-23 (main tie rule T4): the decision belongs to whoever started the war, i.e. the dispute's COW originators in its earliest
+    ## year. When several start it together (co-starters), EACH is its own decision with weight w / n (n = co-starters), so the dispute still
+    ## counts once in total; an initiator with several first-year events keeps its first by (target, ev_id). Single-starter disputes are
+    ## identical to lead1. The other tie rules (lowest ccode = lead1, strongest, weakest, most / least central, co-starter average, random)
+    ## are reported by R/s1_tie_rules.R.
+    fy <- lead[, .(fy = min(yr)), by = disp]; lead <- merge(lead, fy, by = "disp")[yr == fy][, fy := NULL]
+    lead <- lead[order(disp, c1, c2, ev_id)][, .SD[1], by = .(disp, c1)]
+    lead[, n_start := .N, by = disp]; stopifnot(all(lead$n_start >= 1L))
+    logf("lead1n: %d dispute(s) with co-starters (%d decisions; co-starters per dispute %s); weight w / n", lead[n_start > 1L, uniqueN(disp)], lead[n_start > 1L, .N],
+         paste(names(table(lead[, .N, by = disp]$N)), table(lead[, .N, by = disp]$N), sep = ":", collapse = " "))
+    if (lead[n_start > 1L & type == 0L, .N]) stop("lead1n: a bilateral dispute has several co-starters (", paste(lead[n_start > 1L & type == 0L, unique(disp)], collapse = " "), ")")
+  }
   D <- D[ev_id %in% lead$ev_id]
+  if (VAR == "lead1n") { D <- merge(D, lead[, .(ev_id, n_start)], by = "ev_id", sort = FALSE); D[, w := w / n_start]   # n_start kept: R/lib/s2_cell.R s1_tie_rule()
+    stopifnot(all(D[chosen == 1L, sum(w), by = disp]$V1 <= 1 + 1e-9)) }   # each dispute weighs at most 1 in total (as in lead1)
   if (VAR == "leadentry") {
     ## entry weight = 1 / (number of distinct initiating-side states that had entered by this lead's entry month), from the stage-2
     ## classification at the dump's window (--classification=<build>/s2_classification_w0_6.rds --window=W)
@@ -258,7 +273,7 @@ if (VAR %in% c("leadonly", "leadentry", "lead1")) {
     logf("leadentry: window %d; side size at entry 1 / 2 / 3+ for %d / %d / %d leads", WIN, me[n_seq == 1L, .N], me[n_seq == 2L, .N], me[n_seq >= 3L, .N])
   }
   logf("%s: kept %d of %d strata (dropped %d window-promoted co-originator events%s); coalition decisions %d in %d disputes; chosen weight %.1f",
-       VAR, uniqueN(D$ev_id), s0, ch0[orig_joiner == TRUE, .N], if (VAR == "lead1") sprintf(" and %d further lead events of multi-lead disputes", nrow(ch0[orig_joiner == FALSE]) - nrow(lead)) else "",
+       VAR, uniqueN(D$ev_id), s0, ch0[orig_joiner == TRUE, .N], if (VAR %in% c("lead1", "lead1n")) sprintf(" and %d further lead events of multi-lead disputes", nrow(ch0[orig_joiner == FALSE]) - nrow(lead)) else "",
        D[chosen == 1L & type == 1L, .N], D[chosen == 1L & type == 1L, uniqueN(disp)], D[chosen == 1L, sum(w)])
   stopifnot(uniqueN(D$ev_id) == nrow(lead), all(D$w > 0))
   if (VAR == "lead1") stopifnot(!anyDuplicated(D[chosen == 1L, disp]))

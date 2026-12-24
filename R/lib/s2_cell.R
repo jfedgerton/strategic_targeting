@@ -196,6 +196,37 @@ s1_regap <- function(D, mv, rv, roles) { D <- copy(D); D[, `:=`(dM = get(paste0(
 ## the PI: an unweighted sum of partner capability absorbs what ties mobilize (it "washes out relational"); dM_sum / dR_sum stay in the data
 S1_SIDE_COLS <- list(lead = c("lead", "lead"), tw = c("tw", "tw"))
 
+## ---- tie rules for co-starters (PI 2026-12-23). Input: a stage-1 table from the lead1n frame (each co-starter its own decision, w already
+## divided by n_start). rule = "each" (main: unchanged), "avg" (one decision per dispute: the lowest-ccode co-starter's event and controls, with
+## the gaps taken from the co-starters' MEAN capability share and MEAN PageRank, each 1/n), "rand" (one co-starter per dispute drawn with
+## `seed`), "lowest", "strongest", "weakest", "central", "isolated" (one co-starter per dispute by that rule). One-per-dispute rules restore the
+## weight (w * n_start). Bilateral and single-starter decisions are never touched.
+TIE_RULES <- c("each", "avg", "rand", "lowest", "strongest", "weakest", "central", "isolated")
+s1_tie_rule <- function(D, rule, key, R, PV, roles, seed = 123L) {
+  stopifnot(rule %in% TIE_RULES, "n_start" %in% names(D)); if (rule == "each") return(D)
+  D <- copy(D); kk <- paste(key$ccode, key$year); pk <- paste(PV$ccode, PV$year)
+  ch <- unique(D[chosen == 1L, .(ev_id, disp, c1, c2, yr, n_start)]); stopifnot(!anyDuplicated(ch$ev_id))
+  tie <- ch[n_start > 1L]; if (!nrow(tie)) return(D)
+  cnt <- tie[, .(N = .N, n = n_start[1]), by = disp]; stopifnot(all(cnt$N == cnt$n))   # every co-starter of a tied dispute is present
+  tie[, `:=`(Mi = PV$M[match(paste(c1, yr - 1L), pk)], Ri = R[match(paste(c1, yr - 1L), kk)])]; stopifnot(!anyNA(tie[, .(Mi, Ri)]))
+  keep <- switch(rule,
+    avg = , lowest = tie[order(disp, c1, c2)][, .SD[1], by = disp]$ev_id,
+    strongest = tie[order(disp, -Mi, c1)][, .SD[1], by = disp]$ev_id, weakest = tie[order(disp, Mi, c1)][, .SD[1], by = disp]$ev_id,
+    central = tie[order(disp, -Ri, c1)][, .SD[1], by = disp]$ev_id, isolated = tie[order(disp, Ri, c1)][, .SD[1], by = disp]$ev_id,
+    rand = { set.seed(seed); tie[order(disp, c1, c2)][, .(ev_id = ev_id[sample.int(.N, 1L)]), by = disp]$ev_id })
+  stopifnot(length(keep) == uniqueN(tie$disp))
+  D <- D[!(ev_id %in% setdiff(tie$ev_id, keep))]; D[ev_id %in% keep, w := w * n_start]
+  if (rule == "avg") {
+    av <- tie[, .(mcs = mean(exp(Mi)), mpr = mean(exp(Ri))), by = disp]; av <- merge(av, tie[ev_id %in% keep, .(disp, ev_id)], by = "disp")
+    D[, `:=`(Mi_ = PV$M[match(paste(c1, yr - 1L), pk)], Mj_ = PV$M[match(paste(c2, yr - 1L), pk)], Rj_ = R[match(paste(c2, yr - 1L), kk)])]
+    sMv <- D[abs(dM) > 0.05, (Mi_ - Mj_) / dM]; S_M <- median(sMv); stopifnot(max(abs(sMv - S_M)) < 1e-6)
+    sc <- tapply(R, key$year, s2_gap_scale); D <- merge(D, av[, .(ev_id, mcs, mpr)], by = "ev_id", all.x = TRUE)
+    D[!is.na(mcs), `:=`(dM = (log(mcs) - Mj_) / S_M, dR = (log(mpr) - Rj_) / sc[as.character(yr)])]
+    D[, c("Mi_", "Mj_", "Rj_", "mcs", "mpr") := NULL]; stopifnot(!anyNA(D$dM), !anyNA(D$dR))
+    D[, `:=`(dM2 = dM^2, dR2 = dR^2, dMR = dM * dR)]
+    for (g in seq_along(roles) - 1L) for (v in c("dM", "dM2", "dR", "dR2", "dMR")) D[, paste0(v, "_", roles[g + 1]) := get(v) * (type == g)] }
+  setorder(D, ev_id, row); stopifnot(!anyDuplicated(D[chosen == 1L, disp]) || rule == "each"); D[] }
+
 ## ---- stage 2 inputs for a measure: gaps from its positions, ties from its edges (one-shot, month-0 rosters, onset year - 1) ----------
 s2_prepare <- function(B, key, R, EDGE, with_c = FALSE) {   # with_c (model C, PI 2026-12-19): add the dispute-level primary initiator - primary target gap surface cO_*
   ## new-state robustness build (meta newstate_t): the measure's t - 1 lookups (positions, ties) fall back to year t exactly as in the build

@@ -43,15 +43,17 @@ GMAIN='Graw_count_book|igo+def+off+dca+pta|pr'   # the grid's copy of the main m
 ## stage-2 entries only), made from the per-event dumps by R/06_make_variants.R --variant=lead1 into $O/dumps_lead1 under the SAME file names, so
 ## every paper step (main table, bootstrap, marginal effects, Table 1, sweep, permutation, figures) reads the main frame unchanged.
 ## MAIN_FRAME=event keeps the per-event frame (F1). Stage-2 builds (step 2) always use the per-event dumps (they do not depend on the frame).
-MAIN_FRAME="${MAIN_FRAME:-lead1}"; [[ "$MAIN_FRAME" == lead1 || "$MAIN_FRAME" == event ]] || die "MAIN_FRAME must be lead1 or event"
-if [ "$MAIN_FRAME" = lead1 ]; then
-  DUMPS=$O/dumps_lead1; mkdir -p $DUMPS
+## PI 2026-12-23: the MAIN frame is lead1n (main tie rule): as lead1, but when several COW originators start the war together each is its own
+## decision weighted 1/n; lead1 (ties broken by lowest ccode) stays available as MAIN_FRAME=lead1. Other tie rules: R/s1_tie_rules.R.
+MAIN_FRAME="${MAIN_FRAME:-lead1n}"; [[ "$MAIN_FRAME" == lead1n || "$MAIN_FRAME" == lead1 || "$MAIN_FRAME" == event ]] || die "MAIN_FRAME must be lead1n, lead1 or event"
+if [ "$MAIN_FRAME" != event ]; then
+  DUMPS=$O/dumps_$MAIN_FRAME; mkdir -p $DUMPS
   ## the lead1 dumps are built only when a step that reads stage-1 dumps runs (3-10): run_all.sh calls step 1 alone before the dumps exist
   NEED_D=0; for s_ in $STEPS; do [ "$s_" -ge 3 ] && NEED_D=1; done
   if [ $NEED_D = 1 ]; then for W in $WINDOWS; do for SM in fmid mid; do
     SRC=$O/dumps/long_init_bon$(wtag $W)_relyear_${SM}.rds; F=$DUMPS/long_init_bon$(wtag $W)_relyear_${SM}.rds; [ -s $SRC ] || die "missing stage-1 dump $SRC"
-    S="$(h R/06_make_variants.R) $(h $SRC) lead1"; { [ -s $F ] && fresh $F "$S"; } && continue
-    runR "lead1:|wrote|Error" R/06_make_variants.R $SRC $F --variant=lead1 || die "lead1 frame w$W $SM failed"; stamp $F "$S"
+    S="$(h R/06_make_variants.R) $(h $SRC) $MAIN_FRAME"; { [ -s $F ] && fresh $F "$S"; } && continue
+    runR "lead1n\?:|wrote|Error" R/06_make_variants.R $SRC $F --variant=$MAIN_FRAME || die "$MAIN_FRAME frame w$W $SM failed"; stamp $F "$S"
   done; done; fi
 else DUMPS=$O/dumps; fi
 say "paper run | commit $(git rev-parse --short HEAD) | out $PP | main $MAIN_SPEC | cores $CORES | windows $WINDOWS | main window $WINDOW_MAIN | steps $STEPS | B $B_MAIN/$B_CELL | stage-1 frame $MAIN_FRAME ($DUMPS)"
@@ -199,7 +201,7 @@ TWOWAY="${TWOWAY:-1}"; [[ "$TWOWAY" == 0 || "$TWOWAY" == 1 ]] || die "TWOWAY mus
 CORES_MAIN="${CORES_MAIN:-$([ "$TWOWAY" = 1 ] && [ "$CORES" -gt 10 ] && echo 10 || echo $CORES)}"
 if has 10; then
   [ "$TWOWAY" = 0 ] || [ -s $O/layers_dy.rds ] || die "step 10 (two-way): missing $O/layers_dy.rds (run_all.sh)"
-  [ "$MAIN_FRAME" = lead1 ] || die "step 10 needs MAIN_FRAME=lead1"
+  [ "$MAIN_FRAME" = lead1n ] || [ "$MAIN_FRAME" = lead1 ] || die "step 10 needs MAIN_FRAME=lead1n or lead1"
   for SM in fmid mid; do
     BDM=$PP/builds/w${WINDOW_MAIN}_${SM}; DPM=$DUMPS/long_init_bon$(wtag $WINDOW_MAIN)_relyear_${SM}.rds; OM=$PP/monthly_main/$SM
     [ -s $BDM/s2_meta.rds ] && [ -s $DPM ] || die "step 10: missing build $BDM or dump $DPM"

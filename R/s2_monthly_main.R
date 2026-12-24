@@ -28,6 +28,7 @@ args <- commandArgs(trailingOnly = TRUE)
 opt <- function(name, default = NULL) { a <- grep(paste0("^--", name, "="), args, value = TRUE); if (length(a)) sub(paste0("^--", name, "="), "", a) else default }
 BUILD <- opt("build"); DUMPF <- opt("dump"); POSF <- opt("positions"); SPEC <- opt("spec"); EDIR <- opt("edges_dir"); OUT <- opt("out")
 NB <- as.integer(opt("B", "2000")); CORES <- as.integer(opt("cores", "8")); BLOCK <- as.integer(opt("block", "50"))
+TIE <- opt("tie", "each"); TIE_SEED <- as.integer(opt("tie_seed", "123"))   # PI 2026-12-23: co-starter tie rule (R/lib/s2_cell.R s1_tie_rule; main "each")
 TWOWAY <- as.integer(opt("twoway", "0")); LAYF <- opt("layers"); TW_TOL <- 0.01; TW_MAX <- 10L
 UNITW <- as.integer(opt("unit_weights_test", "0"))   # TEST ONLY (plan test 3): every bootstrap weight 1, so each draw must equal the point fit
 if (UNITW == 1L && grepl("monthly_main|multiverse|/paper/", OUT)) stop("--unit_weights_test=1 is for tests only and may not write into a paper or multiverse output folder")
@@ -38,10 +39,12 @@ say <- function(...) { s <- sprintf("[%s] %s", format(Sys.time(), "%H:%M:%S"), s
 
 ## ---- 1. inputs -------------------------------------------------------------------------------------------------------------------------
 B <- s2_base(BUILD); W_REF <- B$window; dump <- readRDS(DUMPF); ROLES <- dump$roles
-stopifnot(identical(ROLES, c("bil", "coal")), identical(dump$variant, "lead1"))   # the main frame (06_make_variants.R --variant=lead1)
+stopifnot(identical(ROLES, c("bil", "coal")), dump$variant %in% c("lead1n", "lead1"))   # the main frame (06_make_variants.R --variant=lead1n; lead1 = lowest-ccode tie rule)
 pz <- readRDS(POSF); key <- as.data.table(pz$key); stopifnot(SPEC %in% colnames(pz$R)); R <- pz$R[, SPEC]
 mp <- B$meta; SAME_M <- !is.null(mp$poscol) && identical(mp$poscol, SPEC)   # the build's own measure: recomputed monthly ties must equal the build's
 E <- s2_spec_edges("core", SPEC, EDIR); X <- s2_prepare(B, key, R, E); D <- s1_prepare(dump, key, R)
+if (identical(dump$variant, "lead1n")) { n0 <- D[chosen == 1L, .N]; D <- s1_tie_rule(D, TIE, key, R, as.data.table(B$SI$PV)[, .(ccode, year, M)], ROLES, TIE_SEED)
+  say("tie rule %s%s: %d -> %d stage-1 decisions", TIE, if (TIE == "rand") sprintf(" (seed %d)", TIE_SEED) else "", n0, D[chosen == 1L, .N]) } else stopifnot(TIE == "each")
 ref_order <- names(sort(table(D[chosen == 1L, c2]), decreasing = TRUE))
 say("build %s (W %d) | main frame %s: %d decisions, %d coalition | spec %s", BUILD, W_REF, basename(DUMPF), D[chosen == 1L, .N], D[chosen == 1L & type == 1L, .N], SPEC)
 ## F-02 (PI-approved plan 2026-12-23, Fable audit): stage-1 gaps from the initiating side at onset for coalition decisions (summed / tie-weighted
@@ -220,7 +223,7 @@ if (UNITW == 1L) { WTS <- lapply(WTS, function(m) { m[] <- 1; m }); say("TEST: u
 ## G-035: the signature covers every build file the model reads (rosters, disputes, monthly rows, surface inputs, classification, one-shot rows),
 ## the spec's edge file, the dump, the positions and the code
 EF <- s2_edge_file(SPEC, EDIR)
-SIG <- paste(c(SPEC, NB, TWOWAY, UNITW, tools::md5sum(c(DUMPF, POSF, EF, unname(s2_build_files(BUILD, "build")), normalizePath(this_file),
+SIG <- paste(c(SPEC, NB, TWOWAY, UNITW, TIE, TIE_SEED, tools::md5sum(c(DUMPF, POSF, EF, unname(s2_build_files(BUILD, "build")), normalizePath(this_file),
                                            file.path(RD, "lib", c("s2.R", "s2_fit.R", "s2_cell.R", "sry.R", if (TWOWAY == 1L) "s2_cf.R")), if (TWOWAY == 1L) LAYF))), collapse = ",")
 DRF <- file.path(OUT, "monthly_main_draws.rds"); QN <- c(names(P0$q), if (TWOWAY == 1L) c(names(T0$q), "TW:rounds", "TW:converged"))
 DR <- if (file.exists(DRF)) { z <- readRDS(DRF); if (identical(z$sig, SIG)) z$M else { say("inputs changed: draws restarted"); NULL } } else NULL
