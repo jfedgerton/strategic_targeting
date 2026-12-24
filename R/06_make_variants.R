@@ -19,7 +19,7 @@ args <- commandArgs(trailingOnly = TRUE)
 stopifnot(length(args) >= 3)
 IN <- args[1]; OUT <- args[2]
 opt <- function(name, default) { a <- grep(paste0("^--", name, "="), args, value = TRUE); if (length(a)) sub(paste0("^--", name, "="), "", a) else default }
-VAR <- opt("variant", ""); stopifnot(VAR %in% c("aggr", "expdef", "drop", "dropside", "sample", "initiators", "count", "dispwt", "dropcoal", "pool", "leadonly", "leadentry", "lead1", "lead1n"))
+VAR <- opt("variant", ""); stopifnot(VAR %in% c("aggr", "expdef", "drop", "dropside", "sample", "initiators", "count", "dispwt", "dropcoal", "pool", "leadonly", "leadentry", "lead1", "lead1n", "leadseq"))
 logf <- function(...) cat(sprintf("[%s] ", format(Sys.time(), "%H:%M:%S")), sprintf(...), "\n", sep = "")
 d <- readRDS(IN); D <- as.data.table(d$D)
 stopifnot(all(c("ev_id", "chosen", "type", "c1", "c2", "yr", "disp") %in% names(D)))
@@ -227,7 +227,7 @@ if (VAR == "dropcoal") {
 ## A "lead" event is a COW originator's targeting event (orig_joiner == FALSE); window-promoted co-originators (orig_joiner == TRUE) are stage-2
 ## originator entries and are dropped from stage 1 here (double counting, audit P1/P2). The coalition flag (type) is the dump's own: a partner on
 ## the initiating side within the dump's window of onset (the onset-window sweep is the windows dimension).
-if (VAR %in% c("leadonly", "leadentry", "lead1", "lead1n")) {
+if (VAR %in% c("leadonly", "leadentry", "lead1", "lead1n", "leadseq")) {
   stopifnot("orig_joiner" %in% names(D), identical(d$roles, c("bil", "coal")), all(D$type %in% 0:1))
   ch0 <- unique(D[chosen == 1L, .(ev_id, disp, yr, c1, c2, type, w, orig_joiner)]); stopifnot(!anyDuplicated(ch0$ev_id), !anyNA(ch0$orig_joiner))
   lead <- ch0[orig_joiner == FALSE]
@@ -259,6 +259,24 @@ if (VAR %in% c("leadonly", "leadentry", "lead1", "lead1n")) {
   D <- D[ev_id %in% lead$ev_id]
   if (VAR == "lead1n") { D <- merge(D, lead[, .(ev_id, n_start)], by = "ev_id", sort = FALSE); D[, w := w / n_start]   # n_start kept: R/lib/s2_cell.R s1_tie_rule()
     stopifnot(all(D[chosen == 1L, sum(w), by = disp]$V1 <= 1 + 1e-9)) }   # each dispute weighs at most 1 in total (as in lead1)
+  if (VAR == "leadseq") {
+    ## PI 2026-12-24: sequential entry weight. Every COW originator is a stage-1 decision; a state entering the initiating side when E states are
+    ## already on it gets 1 / (E + 1), and the m states entering in the same month share it: w = 1 / ((E + 1) m). So co-starters at onset get
+    ## 1/n each (as lead1n), a later originator joining two states gets 1/3. E and m count every initiating-side state in the stage-2
+    ## classification at the dump's window (--classification, --window), as leadentry does. The weight replaces the dump's base weight.
+    CLF <- opt("classification", ""); WIN <- as.integer(opt("window", NA)); stopifnot(nzchar(CLF), file.exists(CLF), is.finite(WIN))
+    CL <- unique(as.data.table(readRDS(CLF))[W == WIN & side_rel == "A", .(disp = as.integer(dispnum), ccode = as.integer(ccode), m_entry)])
+    stopifnot(nrow(CL) > 0, !anyNA(CL$m_entry), !anyDuplicated(CL[, .(disp, ccode)]))
+    me <- merge(lead[, .(ev_id, disp = as.integer(disp), c1 = as.integer(c1))], CL, by.x = c("disp", "c1"), by.y = c("disp", "ccode"), all.x = TRUE)
+    stopifnot(!anyNA(me$m_entry))   # every lead must be on its dispute's initiating side
+    me[, `:=`(E = mapply(function(dd, mm) CL[disp == dd & m_entry < mm, uniqueN(ccode)], disp, m_entry),
+              m = mapply(function(dd, mm) CL[disp == dd & m_entry == mm, uniqueN(ccode)], disp, m_entry))]
+    stopifnot(all(me$m >= 1L), all(me$E >= 0L)); me[, wseq := 1 / ((E + 1) * m)]
+    D <- merge(D, me[, .(ev_id, wseq)], by = "ev_id", all.x = TRUE, sort = FALSE); stopifnot(!anyNA(D$wseq))
+    D[, w := wseq][, wseq := NULL]
+    logf("leadseq: window %d; leads entering with 0 / 1 / 2+ states already on the side: %d / %d / %d; sharing a month with others %d; weights %s", WIN,
+         me[E == 0L, .N], me[E == 1L, .N], me[E >= 2L, .N], me[m > 1L, .N], paste(names(table(round(me$wseq, 3))), table(round(me$wseq, 3)), sep = " x", collapse = ", "))
+  }
   if (VAR == "leadentry") {
     ## entry weight = 1 / (number of distinct initiating-side states that had entered by this lead's entry month), from the stage-2
     ## classification at the dump's window (--classification=<build>/s2_classification_w0_6.rds --window=W)

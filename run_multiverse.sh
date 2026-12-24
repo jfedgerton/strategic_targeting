@@ -106,7 +106,7 @@ if has 2; then
     DES=ref; [[ $M == C* ]] && DES=C
     ## stage 2 alone is fitted only where the stage-2 rows or design differ (PI 2026-12-19): A, C, A_dropcoal, C_dropcoal. B* and *_dispwt change
     ## stage 1 only, so their stage-2-alone fit would repeat A's (or C's, or the dropcoal frame's) exactly.
-    S2A=0; case $M in A|C|A_dropcoal|C_dropcoal) S2A=1;; esac
+    S2A=0; case $M in A|C|A_dropcoal|C_dropcoal|A_lead1n|A_lead1n_one) S2A=1;; esac   # PI 2026-12-24: stage 2 alone in the lead1n main tier and the drop-31 cells
     SPECARG=""; [[ $M == *_* && $M != A_lead1 && $M != A_lead1n ]] && SPECARG="--specs=$NAMED"   # A_lead1 / A_lead1n (MAIN stage 1) sweep every measure
     ## PI 2026-12-24 decision grid (header): one sweep folder per configuration "tie|weight|drop|controls" (lead1n_cfgs, lead1n_outm)
     for CF in $(lead1n_cfgs $M); do
