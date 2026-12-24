@@ -43,3 +43,4 @@ Note: step 3 rereads every model's cells, including the finished ones.
 ```
 OUT=output_v5 MAIN_FRAME=lead1n P_STEPS="10" bash run_paper.sh
 ```
+Step 10 now ends with the staying-out model on the main measure (fmid and mid). It uses the initiator-state bootstrap, `B_SO` draws (default 1,000, seed 123), on `CORES_MAIN` cores, at about 25 s per draw per core (my estimate from a 4-draw test). Output goes to `output_v5/paper/stayout/<sample>/s1_stayout_boot.csv`, with every draw in `s1_stayout_boot_draws.csv`.

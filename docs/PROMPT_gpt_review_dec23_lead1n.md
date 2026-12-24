@@ -1,6 +1,6 @@
 # GPT code review — lead1n frame, tie rules, staying-out cells (Dec 23, 2026)
 
-Repo `jfedgerton/strategic_targeting`, branch `targeting-multiverse-wip`, commits `49ff187`, `270da7d`, `b5e09a5` (diff against `c0de711`).
+Repo `jfedgerton/strategic_targeting`, branch `targeting-multiverse-wip`, commits `49ff187`, `270da7d`, `b5e09a5`, `3ac23a2` and the staying-out bootstrap commit (diff against `c0de711`).
 Review the code only. Do not open or describe raw data files.
 
 ## What changed
@@ -37,6 +37,11 @@ Review the code only. Do not open or describe raw data files.
    - a failed cell leaves `.err` and no `.ok`;
    - the parallel loop cannot oversubscribe;
    - spec ids with `|` and `+` survive the `for` loop and the `;$NAMED;` match.
-7. Anything that would make a multi-day run fail late (missing dump, mid/fmid mismatch, disk).
+7. **Staying-out bootstrap** (`R/s1_stayout.R --B`, run in `run_paper.sh` step 10). It resamples initiator states, and a state drawn k times has its strata weighted k. Check:
+   - that is equivalent to duplicating the strata under the Breslow likelihood, given that the weights are constant within each stratum;
+   - draw 0 equals the point fit;
+   - count vectors are drawn before `mclapply`, so results do not depend on cores;
+   - each draw's Wald rows use that draw's own clustered V.
+8. Anything that would make a multi-day run fail late (missing dump, mid/fmid mismatch, disk).
 
 Return findings as JSON, `[{id, file, line, severity: blocker|major|minor, claim, evidence, fix}]`. Label anything you could not verify as a hypothesis.

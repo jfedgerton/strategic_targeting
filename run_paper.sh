@@ -212,5 +212,20 @@ if has 10; then
     stamp $OM/monthly_main_table.csv "$MMS"
   done
   say "10 main two-stage model (monthly stage 2, two-way $TWOWAY) done ($PP/monthly_main)"
+  ## PI 2026-12-23: staying-out model (R/s1_stayout.R) on the main frame and measure, with the initiator-state bootstrap (B_SO draws, default 1000)
+  if [ "$MAIN_FRAME" = lead1n ]; then
+    B_SO="${B_SO:-1000}"; DYF=$PP/stayout/DY.rds; mkdir -p $PP/stayout
+    DST="$(h R/s1_dyads.R) $(Rscript -e 'cat(as.character(packageVersion("peacesciencer")))' 2>/dev/null)"
+    if ! { [ -s $DYF ] && fresh $DYF "$DST"; }; then runR "directed dyad-years|S1_DYADS_DONE|Error" R/s1_dyads.R --out=$DYF.tmp.rds || die "dyad-year build failed"; mv $DYF.tmp.rds $DYF; stamp $DYF "$DST"; fi
+    for SM in fmid mid; do
+      BDM=$PP/builds/w${WINDOW_MAIN}_${SM}; DPM=$DUMPS/long_init_bon$(wtag $WINDOW_MAIN)_relyear_${SM}.rds; OS=$PP/stayout/$SM
+      SOS="$(h R/s1_stayout.R) $(for f in R/lib/s2.R R/lib/s2_fit.R R/lib/sry.R R/lib/s2_cell.R; do h $f; done) $(h $DPM) $(h $MAINF) $(h $DYF) $(h $BDM/s2_meta.rds) B$B_SO"
+      if [ -s $OS/s1_stayout_boot.csv ] && fresh $OS/s1_stayout_boot.csv "$SOS"; then say "staying-out $SM up to date (skipped)"; continue; fi
+      runR "coal-bil:|bootstrap:|S1_STAYOUT_DONE|Error" R/s1_stayout.R --dump=$DPM --positions=$MAINF --spec="$MAIN_SPEC" --build=$BDM --dyads=$DYF --out=$OS \
+        --B=$B_SO --boot_seed=123 --cores=$CORES_MAIN || die "staying-out $SM failed"
+      stamp $OS/s1_stayout_boot.csv "$SOS"
+    done
+    say "10 staying-out model with initiator-state bootstrap done ($PP/stayout)"
+  fi
 fi
 [ -z "$GAPS" ] && say "PAPER_DONE" || { say "PAPER_DONE_WITH_GAPS:$GAPS (rerun the same command to retry ERROR cells)"; exit 3; }

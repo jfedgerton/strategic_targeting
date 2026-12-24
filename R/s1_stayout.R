@@ -8,9 +8,14 @@
 ## Gaps exactly as stage 1: dM = (M_i - M_j) / S_M (S_M recovered from the dump), dR = (R_i - R_j) / gap scale of year t, positions at t - 1.
 ## Dyadic controls from the dyad-year file (--dyads, built Dec 21): land contiguity, log capital distance (z), target democracy, joint democracy,
 ## defence / offence pact, target major power, joint major power, MID at t - 1, log(1 + prior MIDs in 10 years) (z); all at t - 1.
-## SEs: three-way clustered (initiator, dispute or state-year, target; "none" rows target 0), as s1_vc3w. Point fit; no bootstrap here.
+## SEs: three-way clustered (initiator, dispute or state-year, target; "none" rows target 0), as s1_vc3w.
+## Bootstrap (--B > 0; PI 2026-12-23): resample INITIATOR STATES with replacement (seed --boot_seed, default 123), so each state's war decisions and
+##   sampled no-war years move together; a state drawn k times has its strata weighted k (equal to duplicating them: weights are constant within a
+##   stratum). The no-war sample and the gap scales stay those of the point fit. Draw 0 uses unit counts and must equal the point fit (checked).
+##   Writes s1_stayout_boot_draws.csv (every draw's s1_f45 rows, status) and s1_stayout_boot.csv (percentile 95% intervals; share of draws with the
+##   point estimate's sign; for the Wald rows, the share of draws with p < .05). Count vectors are drawn up front, so results do not depend on --cores.
 ## Usage: Rscript R/s1_stayout.R --dump=<lead1n dump> --positions=<positions rds> --spec=<measure> --build=<stage-2 build (capability shares)>
-##          --dyads=<DY.rds> --out=<folder> [--none_rate=0.25] [--seed=123]
+##          --dyads=<DY.rds> --out=<folder> [--none_rate=0.25] [--seed=123] [--B=0] [--boot_seed=123] [--cores=1]
 suppressPackageStartupMessages({ library(data.table); library(survival) })
 this_file <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[1]); RD <- dirname(normalizePath(this_file))
 for (f in c("s2.R", "s2_fit.R", "sry.R", "s2_cell.R")) source(file.path(RD, "lib", f))
@@ -18,6 +23,7 @@ args <- commandArgs(trailingOnly = TRUE)
 opt <- function(name, default = NULL) { a <- grep(paste0("^--", name, "="), args, value = TRUE); if (length(a)) sub(paste0("^--", name, "="), "", a) else default }
 DUMPF <- opt("dump"); POSF <- opt("positions"); SPEC <- opt("spec"); BUILD <- opt("build"); DYF <- opt("dyads"); OUT <- opt("out")
 RATE <- as.numeric(opt("none_rate", "0.25")); SEED <- as.integer(opt("seed", "123"))
+NB <- as.integer(opt("B", "0")); BSEED <- as.integer(opt("boot_seed", "123")); CORES <- as.integer(opt("cores", "1")); stopifnot(NB >= 0L, CORES >= 1L)
 stopifnot(!is.null(DUMPF), !is.null(POSF), !is.null(SPEC), !is.null(BUILD), !is.null(DYF), !is.null(OUT), RATE > 0, RATE <= 1)
 dir.create(OUT, showWarnings = FALSE, recursive = TRUE)
 say <- function(...) { s <- sprintf("[%s] %s", format(Sys.time(), "%H:%M:%S"), sprintf(...)); cat(s, "\n"); cat(s, "\n", file = file.path(OUT, "s1_stayout.log"), append = TRUE) }
@@ -94,4 +100,40 @@ say("coal-bil: M %.2f (%.2f) | R-1 %.2f | R+1 %.2f | diagonal %.2f (%.2f) | inte
     r[alt == "coal-bil" & axis == "M", est], r[alt == "coal-bil" & axis == "M", se], r[alt == "coal-bil" & axis == "R" & gap == -1, est], r[alt == "coal-bil" & axis == "R" & gap == 1, est],
     r[alt == "coal-bil" & axis == "MR", est], r[alt == "coal-bil" & axis == "MR", se], r[alt == "coal-bil" & axis == "int", est], r[alt == "coal-bil" & axis == "int", se],
     r[alt == "coal-bil" & axis == "W_curv", p], r[alt == "coal-bil" & axis == "W_surf", p])
+
+## ---- 5. bootstrap over initiator states (--B > 0) --------------------------------------------------------------------------------------
+if (NB > 0L) {
+  st <- sort(unique(X$c1)); set.seed(BSEED)
+  CNT <- cbind(rep(1L, length(st)), vapply(seq_len(NB), function(i) tabulate(match(sample(st, length(st), replace = TRUE), st), length(st)), integer(length(st))))
+  dimnames(CNT) <- list(as.character(st), as.character(0:NB))
+  ix <- match(X$c1, st); wt0 <- X$wt
+  fb <- as.formula(paste("Surv(tt, chosen) ~", paste(c(SURF, ZC, INIT), collapse = " + "), "+ strata(sid)"))
+  one <- function(j) tryCatch({
+    k <- CNT[ix, j]; keep <- k > 0L
+    Xb <- X[keep]; Xb[, `:=`(wtb = wt0[keep] * k[keep], tt = 1)]
+    fl <- fb; environment(fl) <- environment()   # s1_vc3w re-evaluates the model frame in the formula's environment
+    mb <- suppressWarnings(coxph(fl, data = Xb, weights = wtb, method = "breslow", init = b, control = coxph.control(iter.max = 60)))
+    if (!all(is.finite(coef(mb))) || mb$iter >= 60) stop("no convergence")
+    bb <- coef(mb); Vb <- s1_vc3w(mb, Xb[, .(init = c1, disp = clus, c2 = c2)])   # the draw's own clustered V, for its Wald rows
+    s1_f45(bb[SURF], Vb[SURF, SURF], dump$roles)[, `:=`(draw = j - 1L, status = "OK")][] },
+    error = function(e) data.table(draw = j - 1L, status = paste("FAILED:", conditionMessage(e))))
+  t0 <- proc.time()[[3]]
+  DR <- rbindlist(parallel::mclapply(seq_len(NB + 1L), one, mc.cores = CORES, mc.preschedule = FALSE), fill = TRUE)
+  d0 <- DR[draw == 0L & status == "OK"]; if (!nrow(d0)) stop("bootstrap draw 0 (unit counts) failed: ", paste(unique(DR[draw == 0L, status]), collapse = " / "))
+  pt <- r[!axis %in% c("W_curv", "W_surf"), .(alt, axis, gap, est)]
+  chk <- merge(pt, d0[!axis %in% c("W_curv", "W_surf"), .(alt, axis, gap, e0 = est)], by = c("alt", "axis", "gap"))
+  stopifnot(nrow(chk) == nrow(pt), max(abs(chk$est - chk$e0)) < 1e-6)
+  fwrite(DR, file.path(OUT, "s1_stayout_boot_draws.csv"))
+  ok <- DR[draw > 0L & status == "OK"]; nok <- uniqueN(ok$draw)
+  BS <- merge(r[, .(alt, axis, gap, point = est, p_analytic = p)],
+              ok[, .(n_draws = .N, lo = quantile(est, 0.025), hi = quantile(est, 0.975),
+                     share_point_sign = if (axis[1] %in% c("W_curv", "W_surf")) mean(pchisq(est, se, lower.tail = FALSE) < 0.05) else NA_real_), by = .(alt, axis, gap)],
+              by = c("alt", "axis", "gap"))
+  sg <- merge(ok[!axis %in% c("W_curv", "W_surf"), .(alt, axis, gap, est)], r[, .(alt, axis, gap, pe = est)], by = c("alt", "axis", "gap"))[, .(s = mean(sign(est) == sign(pe))), by = .(alt, axis, gap)]
+  BS[sg, share_point_sign := i.s, on = .(alt, axis, gap)]; BS[, `:=`(draws_ok = nok, draws_failed = NB - nok)]
+  fwrite(BS, file.path(OUT, "s1_stayout_boot.csv"))
+  say("bootstrap: %d of %d draws OK (%.1f min, %d cores; draw 0 equals the point fit); coal-bil diagonal [%.2f, %.2f], interaction [%.2f, %.2f], M [%.2f, %.2f]",
+      nok, NB, (proc.time()[[3]] - t0) / 60, CORES, BS[alt == "coal-bil" & axis == "MR", lo], BS[alt == "coal-bil" & axis == "MR", hi],
+      BS[alt == "coal-bil" & axis == "int", lo], BS[alt == "coal-bil" & axis == "int", hi], BS[alt == "coal-bil" & axis == "M", lo], BS[alt == "coal-bil" & axis == "M", hi])
+}
 say("S1_STAYOUT_DONE %s", OUT)
