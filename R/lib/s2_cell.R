@@ -96,6 +96,16 @@ s1_vc3w <- function(m, dd) { cl <- function(g) { Dd <- rowsum(residuals(m, type 
   V <- cl(dd$init) + cl(dd$disp) + cl(dd$c2) - cl(paste(dd$init, dd$disp)) - cl(paste(dd$init, dd$c2)) - cl(paste(dd$disp, dd$c2)) + cl(paste(dd$init, dd$disp, dd$c2))
   e <- eigen(V, symmetric = TRUE); if (any(e$values < 0)) V <- e$vectors %*% diag(pmax(e$values, 0)) %*% t(e$vectors)
   dimnames(V) <- list(names(coef(m)), names(coef(m))); V }
+## PI 2026-12-24 (Fable audit F02): one-way clustered V (dispute), reported beside the three-way V in every cell
+s1_vc1w <- function(m, g) { Dd <- rowsum(residuals(m, type = "dfbeta", weighted = TRUE), g, reorder = FALSE); V <- crossprod(Dd)
+  dimnames(V) <- list(names(coef(m)), names(coef(m))); V }
+## PI 2026-12-24 decision options, shared by the sweep, the main script and the staying-out model (applied after s1_tie_rule):
+##   csw = "1n" keeps the frame's weights; "unit" sets every decision to weight 1 (audit F04: 14 single-starter decisions carry 0.5 or 0.125)
+##   drop = dispute ids whose decisions leave stage 1 (the caller drops them from stage 2 too)
+s1_options <- function(D, csw = "1n", drop = character(0)) { stopifnot(csw %in% c("1n", "unit")); D <- copy(D)
+  if (length(drop)) { stopifnot(all(drop %in% as.character(D$disp))); D <- D[!as.character(disp) %in% drop] }
+  if (csw == "unit") D[, w := 1]
+  D[] }
 s1_vc2w <- function(m, dd) { cl <- function(g) { Dd <- rowsum(residuals(m, type = "dfbeta", weighted = TRUE), g, reorder = FALSE); crossprod(Dd) }
   V <- cl(dd$init) + cl(dd$disp) - cl(dd$init_disp); e <- eigen(V, symmetric = TRUE)
   if (any(e$values < 0)) V <- e$vectors %*% diag(pmax(e$values, 0)) %*% t(e$vectors); dimnames(V) <- list(names(coef(m)), names(coef(m))); V }
@@ -329,7 +339,14 @@ joint_fe_cell <- function(D, dump, X, TS, design = S2_REF_DESIGN, fill_b = FALSE
     nfd <- s1_diff_contrasts(coef(mN)[kN], VN, dump$roles); if (!is.null(nfd)) nf <- rbind(nf, nfd[, stage := "S1NF"])
     if (all(paste0("dMR_", dump$roles) %in% names(coef(mN)))) {   # PI 2026-12-23: interaction and joint surface tests (s1_f45); Wald rows est = chi2, se = df
       f45 <- s1_f45(coef(mN)[kN], VN, dump$roles)
-      nf <- rbind(nf, f45[axis == "int"][, stage := "S1NF"], f45[axis %in% c("W_curv", "W_surf")][, stage := "S1NFW"]) } }
+      nf <- rbind(nf, f45[axis == "int"][, stage := "S1NF"], f45[axis %in% c("W_curv", "W_surf")][, stage := "S1NFW"])
+      ## PI 2026-12-24 (audit F02): the same rows with dispute-clustered SEs (stage S1NFD; Wald rows S1NFDW, est = chi2, se = df)
+      VD <- s1_vc1w(mN, D$disp)[kN, kN]; f45d <- s1_f45(coef(mN)[kN], VD, dump$roles)
+      nf <- rbind(nf, f45d[!axis %in% c("W_curv", "W_surf")][, stage := "S1NFD"], f45d[axis %in% c("W_curv", "W_surf")][, stage := "S1NFDW"])
+      ## every surface coefficient by type (stage S1NFB: three-way SE; S1NFDB: dispute SE); alt = role, axis = term (dM, dM2, dR, dR2, dMR)
+      bN <- coef(mN)[kN]; tn <- names(bN); rl <- sub("^.*_", "", tn); tt <- sub("_[^_]*$", "", tn)
+      nf <- rbind(nf, data.table(stage = "S1NFB", alt = rl, axis = tt, gap = NA_real_, est = unname(bN), se = sqrt(pmax(diag(VN), 0))),
+                      data.table(stage = "S1NFDB", alt = rl, axis = tt, gap = NA_real_, est = unname(bN), se = sqrt(pmax(diag(VD), 0)))) } }
   if (!lean && all(TT %in% names(D))) {   # robustness: between targets + the initiator-target composite tie
     mT <- s1_fit_nofe(D, dump, TT); VT <- s1_vc3w(mT, D); kT <- names(coef(mT)) %in% s1_terms(dump)
     nft <- rbind(s1_contrasts(coef(mT)[kT], VT[kT, kT], dump$roles)[, stage := "S1NFT"],

@@ -1,4 +1,4 @@
-# Launch note: lead1n add-on steps (Dec 23, 2026)
+# Launch note: lead1n decision grid (Dec 24, 2026)
 
 Run these only after the current `run_multiverse.sh` has exited. Bash reads scripts lazily, so pulling mid-run can corrupt the run.
 
@@ -12,35 +12,45 @@ tail -3 output_v5/multiverse/logs/run_*.log     # expect MULTIVERSE_DONE (or _WI
 ```
 cd ~/path/to/strategic_targeting
 git fetch origin && git checkout targeting-multiverse-wip && git pull --ff-only
-git log --oneline -1          # expect b5e09a5 or later
+git log --oneline -1          # expect the Dec 24 decision-grid commit or later
 ```
 
-## 2. Mechanics check (two cells, about 15 min)
+## 2. Mechanics check (one window, the six book measures; about 15–20 min on 8 cores)
 ```
-OUT=output_v5 MV_STEPS="1 2 5" MV_MODELS="A_lead1n A_lead1n_avg" MV_WINDOWS="1" MV_MAX_CELLS=2 \
-  MV_POS="positions_core_BOOKraw_ptadesta.rds" MV_SO_PAR=2 bash run_multiverse.sh
+OUT=output_v5 MV_STEPS="1 2 5 3" MV_MODELS="A_lead1n A_lead1n_one" MV_WINDOWS="1" MV_MAX_CELLS=2 \
+  MV_POS="positions_core_BOOKraw_ptadesta.rds" MV_SO_PAR=8 bash run_multiverse.sh
 ```
-Expect `S2_SWEEP_DONE` for both models and `STAYOUT_SUMMARY`. In `output_v5/multiverse/summary/stayout_all.csv`, the main measure at w1, fmid and r0.25 should give coal−bil M ≈ 0.98, MR ≈ 1.85 and int ≈ −0.49. Then delete the check's folders, so the full run starts clean:
+Expect `S2_SWEEP_DONE`, `STAYOUT_SUMMARY` and `CONSISTENCY_DONE`. Check these cells:
+- **Between targets, main measure, w1, fmid** (`sweep/A_lead1n/w1_fmid/cells_*.csv`, coal−bil): S1NF material 1.10, diagonal 2.19, interaction −0.69. S1NFD (dispute SE) material SE 0.46.
+- **Between targets, drop dispute 31** (`A_lead1n_o-drop31`): material 0.99, diagonal 1.94, interaction −0.63.
+- **Staying out, main tier** (`summary/stayout_all.csv`, `config` = `t-each_w-unit_d-none_c-full_r0.25`): material 1.12, diagonal 2.31, interaction −0.58.
+
+Then delete the check's folders, so the full run starts clean:
 ```
-rm -rf output_v5/multiverse/sweep/A_lead1n output_v5/multiverse/sweep/A_lead1n_avg output_v5/multiverse/stayout
+rm -rf output_v5/multiverse/sweep/A_lead1n output_v5/multiverse/sweep/A_lead1n_o-* output_v5/multiverse/stayout
 ```
 
-## 3. Full add-on run (about 1.5–2 days; resumable, so rerun the same command after a stop)
+## 3. Full run of the decision grid (resumable, so rerun the same command after a stop)
 ```
-OUT=output_v5 MV_STEPS="1 2 4 5 3" MV_MODELS="A_lead1n A_lead1n_avg A_lead1n_rand" MV_SO_PAR=12 bash run_multiverse.sh
+OUT=output_v5 MV_STEPS="1 2 4 5 3" MV_MODELS="A_lead1n A_lead1n_dec A_lead1n_one" MV_SO_PAR=12 bash run_multiverse.sh
 ```
 - **Step 1** builds the lead1n dumps.
-- **Step 2** sweeps:
-  - A_lead1n on all measures;
-  - avg and rand on the named measures, with one folder per seed (`A_lead1n_rand_s123` … `_s132`).
+- **Step 2** runs the between-target model:
+  - main tier `A_lead1n` on all measures;
+  - decision tier `A_lead1n_t-<tie>_w-<weight>` on the named measures (13 configurations);
+  - one-at-a-time `A_lead1n_o-drop31` and `A_lead1n_o-ctrlnone`.
 - **Step 4** runs the two-way loop on lead1n (`twoway_lead1n/`).
-- **Step 5** runs the staying-out cells.
-- **Step 3**, the consistency summary, runs last and writes `consistency_surface.csv`.
+- **Step 5** runs the staying-out model: the main tier on all measures, 11 decision configurations and 4 one-at-a-time changes on the named measures.
+- **Step 3**, the consistency summary, runs last and writes `consistency_surface.csv` and `.tex`, under both SE types.
 
-Note: step 3 rereads every model's cells, including the finished ones.
+Random co-starter draws are off by default. To add them, set `MV_TIE_SEEDS="123 124 125 126 127 128 129 130 131 132"`.
 
 ## 4. Main-model paper run
 ```
 OUT=output_v5 MAIN_FRAME=lead1n P_STEPS="10" bash run_paper.sh
 ```
-Step 10 now ends with the staying-out model on the main measure (fmid and mid). It uses the initiator-state bootstrap, `B_SO` draws (default 1,000, seed 123), on `CORES_MAIN` cores, at about 25 s per draw per core (my estimate from a 4-draw test). Output goes to `output_v5/paper/stayout/<sample>/s1_stayout_boot.csv`, with every draw in `s1_stayout_boot_draws.csv`.
+Step 10 ends with the staying-out model on the main measure (fmid and mid):
+- the unit-weight fit with the dispute × state bootstrap, `B_SO` draws (default 1,000, seed 123), on `CORES_MAIN` cores;
+- the 1/n point fit beside it.
+
+Output goes to `output_v5/paper/stayout/<sample>_unit/` and `<sample>_1n/`.

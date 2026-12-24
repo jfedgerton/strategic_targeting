@@ -5,7 +5,11 @@
 ##   dem_i/dem_j: polity2 >= 6 (NA -> 0)                                          maj_i/maj_j  : COW major power (NA -> 0)
 ##   ally_tm1   : ATOP defence or offence pact (NA -> 0)
 ##   mid_tm1    : the pair was on opposing sides of a MID active in ty (cow_mid_dirdisps, joiners included; active_pair_years)
-##   n10        : MIDs of the pair (distinct disputes, counted at the pair's first year in each) with that year in [yr - 10, yr - 1]
+##   n10        : MIDs of the pair (distinct disputes, counted at the pair's first year in each) with that year in [yr - 14, yr - 5]: the main
+##                model's log_dy_prior_mids window (lag-3 cell: 10 years before the change window; matches the lead1n dump exactly, PI 2026-12-24,
+##                audit F09). The name n10 is kept for R/s1_stayout.R.
+##   eligibility (not regressors; PI 2026-12-24, audit F08): sys_i_t / sys_j_t = COW system member in yr; mid_cont = the pair was in a MID
+##                active in both ty and yr (the year-level stand-in for the main frame's already-fighting cut)
 ## Output: list(DY = data.table keyed a, b, yr; a < b the undirected pair), as R/s1_stayout.R reads it.
 ## Usage: Rscript R/s1_dyads.R --out=<DY.rds> [--first=1816] [--last=2014] [--check=<old DY.rds>]
 suppressPackageStartupMessages({ library(data.table); library(dplyr); library(peacesciencer) })
@@ -37,14 +41,21 @@ D <- merge(D, act, by = c("c1", "c2", "ty"), all.x = TRUE); D[is.na(mid_tm1), mi
 first <- dd[, .(fy = min(year)), by = .(ccode1, ccode2, dispnum)]
 first <- unique(rbind(first[, .(c1 = ccode1, c2 = ccode2, dispnum, fy)], first[, .(c1 = ccode2, c2 = ccode1, dispnum, fy)]))
 first <- first[, .(fy = min(fy)), by = .(c1, c2, dispnum)]                    # one onset per directed pair and dispute
-## n10 for row yr: onsets with fy in [yr - 10, yr - 1] (non-equi join)
-q <-D[, .(c1, c2, yr)][, `:=`(lo = yr - 10L, hi = yr - 1L)]
+## n10 for row yr: onsets with fy in [yr - 14, yr - 5] (non-equi join)
+q <- D[, .(c1, c2, yr)][, `:=`(lo = yr - 14L, hi = yr - 5L)]
 nn <- first[q, on = .(c1, c2, fy >= lo, fy <= hi), nomatch = NULL, .(c1 = i.c1, c2 = i.c2, yr = i.yr, dispnum)][, .(n10 = uniqueN(dispnum)), by = .(c1, c2, yr)]
 D <- merge(D, nn, by = c("c1", "c2", "yr"), all.x = TRUE); D[is.na(n10), n10 := 0L]
+## eligibility columns
+sy <- as.data.table(create_stateyears(system = "cow", subset_years = (FIRST + 1L):LAST))[, .(ccode = as.integer(ccode), year = as.integer(year))]
+sk <- paste(sy$ccode, sy$year)
+D[, `:=`(sys_i_t = as.integer(paste(c1, yr) %in% sk), sys_j_t = as.integer(paste(c2, yr) %in% sk))]
+act_t <- copy(act)[, .(c1, c2, yr = ty, a_t = 1L)]
+D <- merge(D, act_t, by = c("c1", "c2", "yr"), all.x = TRUE); D[, mid_cont := as.integer(mid_tm1 == 1L & !is.na(a_t))][, a_t := NULL]
 D[, `:=`(a = pmin(c1, c2), b = pmax(c1, c2))]
-setcolorder(D, c("a", "b", "yr", "c2", "ty", "c1", "contig_tm1", "lcapdist_raw", "dem_i", "dem_j", "ally_tm1", "maj_i", "maj_j", "mid_tm1", "n10"))
+setcolorder(D, c("a", "b", "yr", "c2", "ty", "c1", "contig_tm1", "lcapdist_raw", "dem_i", "dem_j", "ally_tm1", "maj_i", "maj_j", "mid_tm1", "n10", "sys_i_t", "sys_j_t", "mid_cont"))
 setkey(D, a, b, yr)
 stopifnot(all(D$ty == D$yr - 1L), !anyDuplicated(D[, .(c1, c2, yr)]), !anyNA(D))
+say("eligible at t: initiator %d, target %d, not in a continuing MID %d of %d rows", sum(D$sys_i_t), sum(D$sys_j_t), sum(D$mid_cont == 0L), nrow(D))
 say("mid_tm1 = 1 on %d rows; n10 > 0 on %d rows; ally %d; contig %d", sum(D$mid_tm1), sum(D$n10 > 0), sum(D$ally_tm1), sum(D$contig_tm1))
 
 ## ---- optional check against an earlier file ----

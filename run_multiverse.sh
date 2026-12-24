@@ -25,14 +25,19 @@
 ##   5 staying-out cells (PI 2026-12-23): R/s1_dyads.R once, then R/s1_stayout.R on the lead1n frame for every measure x window x sample
 ##     (25% sampling; named measures also 10% and 50%); MV_SO_PAR cells at a time (default 12). Summary: $MV/summary/stayout_all.csv
 ##   Steps run in the order 1, 2, 4, 5, 3: the consistency summary reads every other step's cells.
-## PI 2026-12-23 lead1n models: A_lead1n (main frame: whoever started the war, co-starters each 1/n; all measures), A_lead1n_avg (co-starter
-##   average) and A_lead1n_rand (one co-starter per dispute, MV_TIE_SEEDS draws, default 123-132), both on the named measures.
+## PI 2026-12-24 decision grid on the lead1n frame (whoever started the war; R/lib/s2_cell.R s1_tie_rule / s1_options), both model sets:
+##   main tier     A_lead1n       all measures; co-starters each 1/n (between targets) | step 5: unit weights, 25% sampling (staying out)
+##   decision tier A_lead1n_dec   named measures; tie rule (each avg lowest strongest weakest central isolated, plus rand seeds MV_TIE_SEEDS,
+##                                default none) x co-starter weight (1n, unit); avg in the between-target model only
+##   one-at-a-time A_lead1n_one   named measures, one change from the main spec: drop dispute 31 (1900 China, 8 co-starters), no dyadic
+##                                controls; staying out also 10% and 50% sampling
+##   Sweep folders: A_lead1n, A_lead1n_t-<tie>_w-<weight>, A_lead1n_o-drop31, A_lead1n_o-ctrlnone.
 ## Mechanics check: OUT=output_test WINDOWS="0 1" MV_MAX_CELLS=2 MV_POS="positions_core_BOOKraw_ptadesta.rds,positions_core_Graw.rds" ./run_multiverse.sh
 ## Usage: OUT=output_v5 ./run_multiverse.sh        (optional: MV_STEPS="1 2 3", MV_MODELS="A A_lead1 B C A_dispwt B_dispwt C_dispwt A_dropcoal B_dropcoal C_dropcoal A_leadonly A_leadentry", MV_WINDOWS="0 1 2 3 4 5 6", MV_MAX_CELLS=0)
 set -euo pipefail
 cd "$(dirname "$0")"; source config.sh
 O="${OUT:-output_init}"; S2=$O/stage2; MV=$O/multiverse; mkdir -p $MV/{dumps,sweep,summary,logs}
-STEPS="${MV_STEPS:-1 2 3 4}"; MODELS="${MV_MODELS:-A A_lead1 B C A_dispwt B_dispwt C_dispwt A_dropcoal B_dropcoal C_dropcoal A_leadonly A_leadentry}"
+STEPS="${MV_STEPS:-1 2 3 4}"; MODELS="${MV_MODELS:-A A_lead1 B C A_dispwt B_dispwt C_dispwt A_dropcoal B_dropcoal C_dropcoal A_leadonly A_leadentry A_lead1n A_lead1n_dec A_lead1n_one}"
 ## PI 2026-12-19: the full sweep over every layer combination is A, B and C; the robustness frames (*_dispwt, *_dropcoal) run on the named
 ## measures only (the main book measure and its IGO-hyperedge counterpart), every window x sample
 NAMED="${MAIN_SPEC};Graw_hyper_book|igo+def+off+dca+pta|pr"; MVW="${MV_WINDOWS:-$WINDOWS}"; MAXC="${MV_MAX_CELLS:-0}"
@@ -46,7 +51,7 @@ fresh() { [ -s "$1.stamp" ] && [ "$(cat "$1.stamp")" = "$2" ]; }
 stamp() { echo "$2" > "$1.stamp.tmp" && mv "$1.stamp.tmp" "$1.stamp"; }
 wtag() { [ "$1" -gt 0 ] && echo "_w${1}d" || echo ""; }
 [ -e $O/.created_by_run_all ] || die "$O is not a run_all.sh output folder"
-for M in $MODELS; do case $M in A|B|C|A_dispwt|B_dispwt|C_dispwt|A_dropcoal|B_dropcoal|C_dropcoal|A_lead1|A_leadonly|A_leadentry|A_lead1n|A_lead1n_avg|A_lead1n_rand) ;; *) die "unknown model $M";; esac; done
+for M in $MODELS; do case $M in A|B|C|A_dispwt|B_dispwt|C_dispwt|A_dropcoal|B_dropcoal|C_dropcoal|A_lead1|A_leadonly|A_leadentry|A_lead1n|A_lead1n_dec|A_lead1n_one) ;; *) die "unknown model $M";; esac; done
 POSD=$O/positions
 ALLPOS=$(ls "$POSD"/positions_*.rds 2>/dev/null | grep -v positions_cmp | paste -sd, - || true)
 ## MV_POS (mechanics checks only): restrict to the listed positions files, e.g. MV_POS="positions_core_BOOKraw_ptadesta.rds,positions_core_Graw.rds"
@@ -57,7 +62,7 @@ ls "$POSD"/positions_core_G*.rds > /dev/null 2>&1 || die "grid positions missing
 say "model multiverse | commit $(git rev-parse --short HEAD) | out $MV | models $MODELS | windows $MVW | positions files $(echo $ALLPOS | tr ',' '\n' | wc -l | tr -d ' ') | cores $CORES"
 
 base_dump() { echo $O/dumps/long_init_bon$(wtag $1)_relyear_$2.rds; }
-model_dump() { local M=$1 W=$2 SM=$3; case $M in A) base_dump $W $SM;; C) echo $MV/dumps/pool$(wtag $W)_$SM.rds;; A_dispwt) echo $MV/dumps/dispwt$(wtag $W)_$SM.rds;; A_dropcoal) echo $MV/dumps/dropcoal6$(wtag $W)_$SM.rds;; C_dispwt) echo $MV/dumps/dispwt_pool$(wtag $W)_$SM.rds;; C_dropcoal) echo $MV/dumps/dropcoal6_pool$(wtag $W)_$SM.rds;; B) echo $MV/dumps/count$(wtag $W)_$SM.rds;; B_dispwt) echo $MV/dumps/dispwt_count$(wtag $W)_$SM.rds;; B_dropcoal) echo $MV/dumps/dropcoal6_count$(wtag $W)_$SM.rds;; A_lead1) echo $MV/dumps/lead1$(wtag $W)_$SM.rds;; A_leadonly) echo $MV/dumps/leadonly$(wtag $W)_$SM.rds;; A_leadentry) echo $MV/dumps/leadentry$(wtag $W)_$SM.rds;; A_lead1n|A_lead1n_avg|A_lead1n_rand) echo $MV/dumps/lead1n$(wtag $W)_$SM.rds;; esac; }
+model_dump() { local M=$1 W=$2 SM=$3; case $M in A) base_dump $W $SM;; C) echo $MV/dumps/pool$(wtag $W)_$SM.rds;; A_dispwt) echo $MV/dumps/dispwt$(wtag $W)_$SM.rds;; A_dropcoal) echo $MV/dumps/dropcoal6$(wtag $W)_$SM.rds;; C_dispwt) echo $MV/dumps/dispwt_pool$(wtag $W)_$SM.rds;; C_dropcoal) echo $MV/dumps/dropcoal6_pool$(wtag $W)_$SM.rds;; B) echo $MV/dumps/count$(wtag $W)_$SM.rds;; B_dispwt) echo $MV/dumps/dispwt_count$(wtag $W)_$SM.rds;; B_dropcoal) echo $MV/dumps/dropcoal6_count$(wtag $W)_$SM.rds;; A_lead1) echo $MV/dumps/lead1$(wtag $W)_$SM.rds;; A_leadonly) echo $MV/dumps/leadonly$(wtag $W)_$SM.rds;; A_leadentry) echo $MV/dumps/leadentry$(wtag $W)_$SM.rds;; A_lead1n|A_lead1n_dec|A_lead1n_one) echo $MV/dumps/lead1n$(wtag $W)_$SM.rds;; esac; }
 
 ## ---- 1. variant dumps ----
 if has 1; then
@@ -93,12 +98,19 @@ if has 2; then
     ## stage 1 only, so their stage-2-alone fit would repeat A's (or C's, or the dropcoal frame's) exactly.
     S2A=0; case $M in A|C|A_dropcoal|C_dropcoal) S2A=1;; esac
     SPECARG=""; [[ $M == *_* && $M != A_lead1 && $M != A_lead1n ]] && SPECARG="--specs=$NAMED"   # A_lead1 / A_lead1n (MAIN stage 1) sweep every measure
-    ## PI 2026-12-23 co-starter tie rules on the lead1n frame: A_lead1n = each (main), A_lead1n_avg = co-starter average, A_lead1n_rand = one
-    ## co-starter drawn per dispute, MV_TIE_SEEDS draws (default 123-132), each its own sweep folder
-    TIES="none"; case $M in A_lead1n) TIES="each";; A_lead1n_avg) TIES="avg";; A_lead1n_rand) TIES=$(for s_ in ${MV_TIE_SEEDS:-$(seq 123 132)}; do printf "rand:%s " $s_; done);; esac
-    for TS_ in $TIES; do
+    ## PI 2026-12-24 decision grid (header): one sweep folder per configuration "tie|weight|drop|controls"
+    CFGS="none"; case $M in
+      A_lead1n) CFGS="each|1n|none|full";;
+      A_lead1n_dec) CFGS=""; for t_ in each avg lowest strongest weakest central isolated $(for s_ in ${MV_TIE_SEEDS:-}; do printf "rand:%s " $s_; done); do
+                      for w_ in 1n unit; do [ "$t_|$w_" = "each|1n" ] || CFGS="$CFGS $t_|$w_|none|full"; done; done;;
+      A_lead1n_one) CFGS="each|1n|31|full each|1n|none|none";; esac
+    for CF in $CFGS; do
       TIEARG=""; OUTM=$M
-      case $TS_ in none) ;; each) TIEARG="--tie=each";; avg) TIEARG="--tie=avg";; rand:*) TIEARG="--tie=rand --tie_seed=${TS_#rand:}"; OUTM=${M}_s${TS_#rand:};; esac
+      if [ "$CF" != none ]; then IFS='|' read -r t_ w_ d_ c_ <<< "$CF"
+        case $t_ in rand:*) TIEARG="--tie=rand --tie_seed=${t_#rand:}";; *) TIEARG="--tie=$t_";; esac
+        TIEARG="$TIEARG --costart_weight=$w_ --controls=$c_"; [ "$d_" = none ] || TIEARG="$TIEARG --drop_disp=$d_"
+        case $M in A_lead1n_dec) OUTM=${M%_dec}_t-${t_/:/}_w-$w_;; A_lead1n_one) if [ "$d_" != none ]; then OUTM=${M%_one}_o-drop$d_; else OUTM=${M%_one}_o-ctrl$c_; fi;; esac
+      fi
       runR "measures|census|S2_SWEEP_DONE|S2_SWEEP_GAPS|Error" R/s2_05_sweep.R --build=$BLD --dump=$DP --edges_dir=$S2/edges --out=$MV/sweep/${OUTM}/w${W}_${SM} \
         --positions=$ALLPOS --design=$DES --s2alone=$S2A --cores=$CORES --max_cells=$MAXC $SPECARG $TIEARG && rc=0 || rc=$?
       if [ $rc -eq 3 ]; then say "WARNING: $OUTM w$W $SM finished with gaps (rerun to retry)"; GAPS="$GAPS ${OUTM}_w${W}_${SM}"; elif [ $rc -ne 0 ]; then die "sweep $OUTM w$W $SM failed (exit $rc)"; fi
@@ -137,37 +149,60 @@ if has 4; then
   [ -n "$TWFAIL" ] && GAPS="$GAPS twoway:$TWFAIL"
   say "4 ${TWF}_2way done ($TWD; summary $MV/summary/$(basename $TWD)_named.csv)"
 fi
-## ---- 5. staying-out cells (PI 2026-12-23): stage 1 with "no attack" as the reference (R/s1_stayout.R) on the lead1n frame, every measure x
-## window x sample, point fits at 25% sampling (seed 123); the two named measures also at 10% and 50%. The dyad-year file is built first (R/s1_dyads.R).
+## ---- 5. staying-out cells (PI 2026-12-23; tiers PI 2026-12-24): stage 1 with "no attack" as the reference (R/s1_stayout.R) on the lead1n frame.
+##   main tier      every measure x window x sample: tie each, unit weights, 25% sampling, full controls
+##   decision tier  named measures: tie (each lowest strongest weakest central isolated + MV_TIE_SEEDS rand draws) x weight (1n, unit)
+##   one-at-a-time  named measures: drop dispute 31; no dyadic controls; 10% and 50% sampling
+##   The no-war sample is drawn before any option (seed 123), with the per-event onset dump's state-years out of the pool (--exclude_dump).
+##   The dyad-year file is built first (R/s1_dyads.R). Summary (this run's cells only): $MV/summary/stayout_all.csv
 if has 5; then
-  SOD=$MV/stayout; mkdir -p $SOD; PAR5="${MV_SO_PAR:-12}"; SOFAIL=""
-  DYF=$SOD/DY.rds; DST="$(h R/s1_dyads.R) $(Rscript -e 'cat(as.character(packageVersion("peacesciencer")))' 2>/dev/null)"
-  if ! { [ -s $DYF ] && fresh $DYF "$DST"; }; then runR "directed dyad-years|S1_DYADS_DONE|Error" R/s1_dyads.R --out=$DYF.tmp.rds || die "dyad-year build failed"; mv $DYF.tmp.rds $DYF; stamp $DYF "$DST"; fi
-  so_cell() { local W=$1 SM=$2 PF=$3 SP=$4 RATE=$5; local DP; DP=$(model_dump A_lead1n $W $SM); local BD=$S2/builds/w${W}_${SM}
-    local TAG; TAG=$(printf "%s" "$SP" | shasum -a 256 | cut -c1-12); local OD=$SOD/w${W}_${SM}/r${RATE}/$(basename $PF .rds)/$TAG
-    local S="$(h R/s1_stayout.R) $(for f in R/lib/s2.R R/lib/s2_fit.R R/lib/sry.R R/lib/s2_cell.R; do h $f; done) $(h $DP) $(h $PF) $(h $DYF) $(h $BD/s2_meta.rds) $SP $RATE"
+  SOD=$MV/stayout; mkdir -p $SOD; PAR5="${MV_SO_PAR:-12}"; SOFAIL=""; VIS=$SOD/visited_$(date +%Y%m%d_%H%M%S).txt; : > $VIS
+  DYF=$SOD/DY.rds; PSV=$(Rscript -e 'cat(as.character(packageVersion("peacesciencer")))') || die "step 5: peacesciencer not available"
+  DST="$(h R/s1_dyads.R) $PSV"
+  if ! { [ -s $DYF ] && fresh $DYF "$DST"; }; then runR "directed dyad-years|eligible|S1_DYADS_DONE|Error" R/s1_dyads.R --out=$DYF.tmp.rds || die "dyad-year build failed"; mv $DYF.tmp.rds $DYF; stamp $DYF "$DST"; fi
+  ## configurations: "tier|tie|weight|drop|controls|rate"
+  SO_MAIN="main|each|unit|none|full|0.25"
+  SO_NAMED=""; for t_ in each lowest strongest weakest central isolated $(for s_ in ${MV_TIE_SEEDS:-}; do printf "rand:%s " $s_; done); do
+    for w_ in 1n unit; do [ "$t_|$w_" = "each|unit" ] || SO_NAMED="$SO_NAMED decision|$t_|$w_|none|full|0.25"; done; done
+  SO_NAMED="$SO_NAMED one-at-a-time|each|unit|31|full|0.25 one-at-a-time|each|unit|none|none|0.25 one-at-a-time|each|unit|none|full|0.1 one-at-a-time|each|unit|none|full|0.5"
+  so_cell() { local W=$1 SM=$2 PF=$3 SP=$4 CF=$5; local tier t_ w_ d_ c_ r_; IFS='|' read -r tier t_ w_ d_ c_ r_ <<< "$CF"
+    local DP; DP=$(model_dump A_lead1n $W $SM); local BD=$S2/builds/w${W}_${SM} EX; EX=$(base_dump $W $SM)
+    local TAG; TAG=$(printf "%s" "$SP" | shasum -a 256 | cut -c1-12)
+    local CN="t-${t_/:/}_w-${w_}_d-${d_}_c-${c_}_r${r_}"; local OD=$SOD/w${W}_${SM}/$CN/$(basename $PF .rds)/$TAG
+    local A="--tie=${t_%%:*} --costart_weight=$w_ --controls=$c_ --none_rate=$r_ --seed=123"
+    [[ $t_ == rand:* ]] && A="$A --tie_seed=${t_#rand:}"; [ "$d_" = none ] || A="$A --drop_disp=$d_"
+    local S="$(h R/s1_stayout.R) $(for f in R/lib/s2.R R/lib/s2_fit.R R/lib/sry.R R/lib/s2_cell.R; do h $f; done) $(h $DP) $(h $EX) $(h $PF) $(h $DYF) $BH $SP $A"
+    printf "%s\t%s\n" "$OD" "$tier" >> $VIS
     if [ -e $OD.ok ] && fresh $OD/s1_stayout_f45.csv "$S"; then return 0; fi
     rm -f $OD.ok $OD.err; mkdir -p $OD; printf "%s\n" "$SP" > $OD/spec.txt
-    R_DATATABLE_NUM_THREADS=1 Rscript R/s1_stayout.R --dump=$DP --positions=$PF --spec="$SP" --build=$BD --dyads=$DYF --out=$OD --none_rate=$RATE --seed=123 > $OD/run.log 2>&1 || { tail -5 $OD/run.log > $OD.err; return 1; }
+    R_DATATABLE_NUM_THREADS=1 Rscript R/s1_stayout.R --dump=$DP --positions=$PF --spec="$SP" --build=$BD --dyads=$DYF --exclude_dump=$EX --out=$OD $A > $OD/run.log 2>&1 || { tail -5 $OD/run.log > $OD.err; return 1; }
     stamp $OD/s1_stayout_f45.csv "$S"; touch $OD.ok; }
   for W in $MVW; do for SM in fmid mid; do
     DP=$(model_dump A_lead1n $W $SM); [ -s $DP ] || die "step 5: missing lead1n dump $DP (step 1 with an A_lead1n model)"
+    EX=$(base_dump $W $SM); [ -s $EX ] || die "step 5: missing onset dump $EX"
+    BD=$S2/builds/w${W}_${SM}; [ -s $BD/s2_meta.rds ] || die "step 5: missing build $BD"
+    BH="$(for f in $BD/*.rds; do h $f; done | tr '\n' ' ')"   # audit F15: every build file (bash 3.2: no associative arrays)
     for PF in $(echo $ALLPOS | tr "," " "); do
-      for SP in $(Rscript -e 'cat(colnames(readRDS(commandArgs(TRUE)[1])$R), sep = "\n")' $PF | tr " " "~"); do
-        SP=${SP//"~"/" "}; RATES="0.25"; [[ ";$NAMED;" == *";$SP;"* ]] && RATES="0.25 0.1 0.5"
-        for RT in $RATES; do
+      SPL=$(Rscript -e 'cat(colnames(readRDS(commandArgs(TRUE)[1])$R), sep = "\n")' $PF) || die "step 5: cannot list measures in $PF"
+      [ -n "$SPL" ] || die "step 5: no measures in $PF"
+      while IFS= read -r SP; do
+        CFS="$SO_MAIN"; [[ ";$NAMED;" == *";$SP;"* ]] && CFS="$CFS $SO_NAMED"
+        for CF in $CFS; do
           while [ "$(jobs -rp | wc -l | tr -d ' ')" -ge "$PAR5" ]; do sleep 2; done
-          ( so_cell $W $SM $PF "$SP" $RT ) &
+          ( so_cell $W $SM $PF "$SP" "$CF" ) &
         done
-      done
+      done <<< "$SPL"
     done
   done; done; wait
-  NF=$(find $SOD -name "*.err" | wc -l | tr -d ' '); [ "$NF" -gt 0 ] && { say "WARNING: $NF staying-out cells failed (see $SOD/**/*.err; rerun to retry)"; SOFAIL=" stayout:$NF"; }
-  runR "STAYOUT_SUMMARY|Error" -e 'library(data.table); d <- commandArgs(TRUE)[1]; fs <- list.files(d, "^s1_stayout_f45.csv$", recursive = TRUE, full.names = TRUE)
-    fs <- fs[file.exists(paste0(dirname(fs), ".ok"))]
-    X <- rbindlist(lapply(fs, function(f) { p <- strsplit(sub(paste0("^", d, "/"), "", dirname(f)), "/")[[1]]; m <- regmatches(p[1], regexec("^w([0-9]+)_(fmid|mid)$", p[1]))[[1]]
-      cbind(fread(f), window = as.integer(m[2]), sample = m[3], none_rate = as.numeric(sub("^r", "", p[2])), positions = p[3], spec_id = readLines(file.path(dirname(f), "spec.txt"))) }))
-    fwrite(X, file.path(d, "..", "summary", "stayout_all.csv")); cat("STAYOUT_SUMMARY", length(fs), "cells\n")' $SOD || die "staying-out summary failed"
+  NF=0; while IFS=$'\t' read -r od tier; do [ -e $od.err ] && NF=$((NF + 1)); done < $VIS
+  [ "$NF" -gt 0 ] && { say "WARNING: $NF staying-out cells failed (see the .err files listed in $VIS; rerun to retry)"; SOFAIL=" stayout:$NF"; }
+  runR "STAYOUT_SUMMARY|Error" -e 'library(data.table); a <- commandArgs(TRUE); d <- a[1]; v <- fread(a[2], header = FALSE, col.names = c("od", "tier"), sep = "\t")
+    v <- unique(v)[file.exists(paste0(od, ".ok"))]
+    X <- rbindlist(lapply(seq_len(nrow(v)), function(i) { od <- v$od[i]; p <- strsplit(sub(paste0("^", d, "/"), "", od), "/")[[1]]
+      m <- regmatches(p[1], regexec("^w([0-9]+)_(fmid|mid)$", p[1]))[[1]]
+      cbind(fread(file.path(od, "s1_stayout_f45.csv")), tier = v$tier[i], config = p[2], window = as.integer(m[2]), sample = m[3], positions = p[3],
+            spec_id = readLines(file.path(od, "spec.txt"))) }), fill = TRUE)
+    fwrite(X, file.path(d, "..", "summary", "stayout_all.csv")); cat("STAYOUT_SUMMARY", nrow(v), "cells\n")' $SOD $VIS || die "staying-out summary failed"
   GAPS="$GAPS$SOFAIL"
   say "5 staying-out cells done ($SOD; summary $MV/summary/stayout_all.csv)"
 fi

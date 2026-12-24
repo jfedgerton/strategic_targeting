@@ -1,4 +1,4 @@
-# GPT code review — lead1n frame, tie rules, staying-out cells (Dec 23, 2026)
+# GPT code review — lead1n frame, tie rules, staying-out cells, decision grid (Dec 23–24, 2026)
 
 Repo `jfedgerton/strategic_targeting`, branch `targeting-multiverse-wip`, commits `49ff187`, `270da7d`, `b5e09a5`, `3ac23a2` and the staying-out bootstrap commit (diff against `c0de711`).
 Review the code only. Do not open or describe raw data files.
@@ -45,3 +45,30 @@ Review the code only. Do not open or describe raw data files.
 8. Anything that would make a multi-day run fail late (missing dump, mid/fmid mismatch, disk).
 
 Return findings as JSON, `[{id, file, line, severity: blocker|major|minor, claim, evidence, fix}]`. Label anything you could not verify as a hypothesis.
+
+## Dec 24 additions (after an independent Fable audit)
+These follow the Fable audit findings F02–F16.
+1. `R/lib/s2_cell.R`:
+   - `s1_vc1w` gives dispute-clustered SEs.
+   - `s1_options` applies the co-starter weight (1n, or unit = every decision weight 1) and dropped disputes.
+   - `joint_fe_cell` adds S1NFD / S1NFDW rows (dispute SEs) and S1NFB / S1NFDB rows (every surface coefficient).
+2. `R/s2_05_sweep.R` takes `--costart_weight`, `--drop_disp` (dropped from both stages) and `--controls=full|none`, and records the options in each cell.
+3. `R/s1_stayout.R`, rewritten:
+   - war strata use the main frame's own choice sets;
+   - the no-war pool is fixed before any option, excludes onset-dump state-years, and requires system membership at t and no continuing MID;
+   - the fit is refused on convergence warnings;
+   - both SE types are reported;
+   - the bootstrap resamples disputes for war strata and states for no-war strata.
+4. `R/s1_dyads.R`: prior MIDs now use the main model's window, [t−14, t−5], which matches the dump exactly. It also adds eligibility columns.
+5. `run_multiverse.sh`:
+   - three tiers (main, decision, one-at-a-time) for both model sets;
+   - stamps hash every build file;
+   - the summary reads only the cells visited this run;
+   - no bash-4 features (macOS bash 3.2).
+6. `R/consistency.R`: the surface block is rebuilt by model set × tier × option × SE type, the whole-surface test is added, and the family labels are fixed.
+
+Check especially:
+- (a) That no option changes the no-war sample.
+- (b) That `--drop_disp` reaches stage 2 through `DROPD`.
+- (c) The bash quoting of `tie|weight|drop|controls` configurations and spec ids.
+- (d) That consistency.R scores Wald rows on p and contrasts on z under each SE type.

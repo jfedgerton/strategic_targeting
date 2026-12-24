@@ -50,6 +50,7 @@ cen <- unique(C[, .(model, window, sample, positions_file, spec_id, status)])[, 
 cat("cell census by model and status:\n"); print(dcast(cen, model ~ status, value.var = "N", fill = 0)); fwrite(dcast(cen, model ~ status, value.var = "N", fill = 0), file.path(OUT, "consistency_census.csv"))
 if (STATUS == "incomplete") { writeLines("The sweep had gaps (ERROR / INVALID / FAILED cells): every summary in this folder is PROVISIONAL; see consistency_census.csv.", file.path(OUT, "INCOMPLETE.txt")); cat("WARNING: summarising an INCOMPLETE sweep\n") } else unlink(file.path(OUT, "INCOMPLETE.txt"))
 C <- C[status == "OK"]; C[, gap := as.numeric(gap)]
+C[, model_raw := model]; C[grepl("^A_lead1n_t-rand[0-9]+", model), model := sub("t-rand[0-9]+", "t-rand", model)]   # audit F12: seeds pool in the hypothesis tables
 
 ## ---- score every cell x hypothesis x estimation ----
 EST <- list(stage1_alone = "S1NF", joint_stage1 = "S1", joint = "S2", stage2_alone = "S2ALONE")
@@ -105,9 +106,9 @@ writeLines(lines, file.path(OUT, "consistency_by_hypothesis.tex"))
 
 ## ---- specification curves (joint estimation; model C recruitment rows for H2 / H3) ----
 P <- S[estimation %in% c("joint", "joint_recruitment", "stage1_alone")]   # review F7: stage-1 hypotheses on the between-target S1NF (the doc's main statistic)
-P[, family := sub("_(dispwt|dropcoal|lead1|leadonly|leadentry)", "", model)]   # A, B:coal1, B:coal2p, C (colour)
+P[, family := sub("_(dispwt|dropcoal|lead1n.*|lead1|leadonly|leadentry)$", "", model)]   # audit F12: lead1n before lead1   # A, B:coal1, B:coal2p, C (colour)
 P[, frame := fcase(grepl("_dispwt", model), "dispute-weighted", grepl("_dropcoal", model), "top-6 coalition disputes dropped",   # shape
-                    grepl("_lead1", model), "one decision per dispute (main)", grepl("_leadonly", model), "COW originators only",
+                    grepl("_lead1n", model), "whoever started the war, lead1n (main)", grepl("_lead1", model), "one decision per dispute, lowest code", grepl("_leadonly", model), "COW originators only",
                     grepl("_leadentry", model), "COW originators, entry-weighted", default = "per event")]
 P[, rk := frank(est, ties.method = "first"), by = .(hyp, model, estimation)]
 P[, panel := paste0(hyp, ": ", label, ifelse(estimation == "joint_recruitment", " (C: recruitment)", ""))]
@@ -118,29 +119,46 @@ g <- ggplot(P, aes(rk, est, colour = family, shape = frame)) + geom_hline(yinter
   theme_bw(base_size = 8) + theme(legend.position = "bottom", strip.text = element_text(size = 7))
 ggsave(file.path(OUT, "fig_speccurve.pdf"), g, width = 10, height = 8)
 
-## ---- surface block (PI 2026-12-23) ----
-SURF <- data.table(quantity = c("material (stronger target)", "diagonal (stronger and less central)", "interaction difference", "curvature test"),
-                   stage = c("S1NF", "S1NF", "S1NF", "S1NFW"), axis = c("M", "MR", "int", "W_curv"), gap = c(-1, 1, NA, NA), sign = c(1, 1, -1, NA))
-fam <- function(m) sub("_s[0-9]+$", "", m)
-sv <- function(X, src) rbindlist(lapply(seq_len(nrow(SURF)), function(i) { q <- SURF[i]
-  x <- X[stage == q$stage & alt == "coal-bil" & axis == q$axis & (is.na(q$gap) | gap == q$gap) & is.finite(est) & is.finite(se)]
-  if (!nrow(x)) return(NULL)
-  x[, sig := if (is.na(q$sign)) pchisq(est, se, lower.tail = FALSE) < 0.05 else abs(est / se) > 1.96 & sign(est) == q$sign]
-  x[, wrong := if (is.na(q$sign)) FALSE else abs(est / se) > 1.96 & sign(est) != q$sign]
-  x[, .(source = src, quantity = q$quantity, n_cells = .N, share_sig_main_sign = mean(sig), share_sig_opposite = mean(wrong), median_est = median(est)), by = family] }))
-CS <- C[grepl("lead1n", model)][, family := fam(model)]
-SU <- sv(CS, "between targets (S1NF)")
-if (!is.null(SOF) && file.exists(SOF)) { SO <- fread(SOF); SO[, `:=`(stage = fifelse(axis %in% c("W_curv", "W_surf"), "S1NFW", "S1NF"), family = paste0("stayout_r", none_rate))]
-  SU <- rbind(SU, sv(SO, "staying out")) } else cat("no staying-out summary given (--stayout): surface block has the sweep cells only\n")
-if (!is.null(SU) && nrow(SU)) { SU[, sweep_status := STATUS]; fwrite(SU, file.path(OUT, "consistency_surface.csv"))
-  st <- dcast(SU[, .(row = paste(source, family, sep = ": "), quantity, cell = sprintf("%.2f (%d)", share_sig_main_sign, n_cells))], row ~ quantity, value.var = "cell", fill = "--")
+## ---- surface block (PI 2026-12-23; rebuilt PI 2026-12-24 for the decision grid and both SE types) ----
+## Rows: model set (between targets / staying out) x tier (main / decision / one-at-a-time) x option; random tie seeds pool into one row.
+## Quantities: coalition minus lone material (M -1, > 0), diagonal (MR 1, > 0), interaction (int, < 0), curvature (W_curv) and whole-surface
+## (W_surf) Wald tests (p < .05). Each share is reported under the three-way and the dispute-clustered SEs.
+SURF <- data.table(quantity = c("material (stronger target)", "diagonal (stronger and less central)", "interaction difference", "curvature test", "whole-surface test"),
+                   axis = c("M", "MR", "int", "W_curv", "W_surf"), gap = c(-1, 1, NA, NA, NA), sign = c(1, 1, -1, NA, NA))
+optlab <- function(m) { o <- sub("^A_lead1n_?", "", m); o <- sub("t-rand[0-9]+", "t-rand", o); fifelse(o == "", "tie each, weight 1n", o) }
+tierof <- function(m) fcase(m == "A_lead1n", "main", grepl("^A_lead1n_t-", m), "decision", grepl("^A_lead1n_o-", m), "one-at-a-time", default = "other")
+score1 <- function(x, q, se_col, p_col = NULL) {
+  if (is.na(q$sign)) x[, sig := (if (is.null(p_col)) pchisq(est, se, lower.tail = FALSE) else get(p_col)) < 0.05][, wrong := FALSE]
+  else x[, `:=`(sig = abs(est / get(se_col)) > 1.96 & sign(est) == q$sign, wrong = abs(est / get(se_col)) > 1.96 & sign(est) != q$sign)]
+  x }
+SB <- list()
+L1 <- C[grepl("^A_lead1n", model) & alt == "coal-bil"]
+if (nrow(L1)) for (i in seq_len(nrow(SURF))) { q <- SURF[i]; w <- q$axis %in% c("W_curv", "W_surf")
+  for (sv in c("three-way", "dispute")) { stg <- if (sv == "three-way") { if (w) "S1NFW" else "S1NF" } else { if (w) "S1NFDW" else "S1NFD" }
+    x <- L1[stage == stg & axis == q$axis & (is.na(q$gap) | gap == q$gap) & is.finite(est) & is.finite(se)]; if (!nrow(x)) next
+    x <- score1(copy(x), q, "se"); x[, `:=`(tier = tierof(model), option = optlab(model))]
+    SB[[length(SB) + 1L]] <- x[, .(model_set = "between targets", se_type = sv, quantity = q$quantity, n_cells = .N, share_sig_main_sign = mean(sig),
+                                   share_sig_opposite = mean(wrong), median_est = median(est)), by = .(tier, option)] } }
+if (!is.null(SOF) && file.exists(SOF)) { SO <- fread(SOF)[alt == "coal-bil"]
+  SO[, option := fifelse(tier == "main", "tie each, weight unit", sub("t-rand[0-9]+", "t-rand", sub("_c-full_r0.25$", "", config)))]
+  for (i in seq_len(nrow(SURF))) { q <- SURF[i]
+    x <- SO[axis == q$axis & (is.na(q$gap) | gap == q$gap) & is.finite(est)]; if (!nrow(x)) next
+    for (sv in c("three-way", "dispute")) { y <- copy(x)
+      if (is.na(q$sign)) y[, `:=`(sig = (if (sv == "three-way") p else p_disp) < 0.05, wrong = FALSE)] else y <- score1(y, q, if (sv == "three-way") "se" else "se_disp")
+      SB[[length(SB) + 1L]] <- y[, .(model_set = "staying out", se_type = sv, quantity = q$quantity, n_cells = .N, share_sig_main_sign = mean(sig),
+                                     share_sig_opposite = mean(wrong), median_est = median(est)), by = .(tier, option)] } } } else cat("no staying-out summary given (--stayout): surface block has the sweep cells only\n")
+SU <- rbindlist(SB)
+if (nrow(SU)) { SU[, sweep_status := STATUS]; setcolorder(SU, c("model_set", "tier", "option", "se_type", "quantity"))
+  SU <- SU[order(model_set, match(tier, c("main", "decision", "one-at-a-time")), option, se_type, match(quantity, SURF$quantity))]
+  fwrite(SU, file.path(OUT, "consistency_surface.csv"))
+  st <- dcast(SU[, .(row = paste(model_set, tier, option, sep = ": "), col = paste0(quantity, " (", se_type, ")"), cell = sprintf("%.2f (%d)", share_sig_main_sign, n_cells))], row ~ col, value.var = "cell", fill = "--")
   qn <- setdiff(names(st), "row")
-  writeLines(c("\\begin{table}[!htbp]\\centering\\small", "\\caption{Coalition minus lone attack surfaces across the multiverse}\\label{tab:consistency_surface}",
-    paste0("\\begin{tabular}{l", strrep("c", length(qn)), "}"), "\\hline", paste0("Model family & ", paste(qn, collapse = " & "), " \\\\"), "\\hline",
+  writeLines(c("\\begin{table}[!htbp]\\centering\\scriptsize", "\\caption{Coalition minus lone attack surfaces across the multiverse}\\label{tab:consistency_surface}",
+    paste0("\\begin{tabular}{l", strrep("c", length(qn)), "}"), "\\hline", paste0("Model set: tier: option & ", paste(qn, collapse = " & "), " \\\\"), "\\hline",
     apply(st, 1, function(r) paste0(gsub("_", "\\\\_", r[["row"]]), " & ", paste(r[qn], collapse = " & "), " \\\\")), "\\hline",
-    paste0("\\multicolumn{", 1 + length(qn), "}{p{0.95\\linewidth}}{\\footnotesize Share of cells significant with the main model's sign (number of cells in parentheses). Contrasts: clustered SEs, $|z| > 1.96$; curvature: Wald $\\chi^2_3$, $p < .05$.}\\\\"),
+    paste0("\\multicolumn{", 1 + length(qn), "}{p{0.95\\linewidth}}{\\footnotesize Share of cells significant with the main model's sign (number of cells in parentheses), under three-way and dispute-clustered SEs. Contrasts: $|z| > 1.96$; Wald tests: $p < .05$.}\\\\"),
     "\\end{tabular}", "\\end{table}"), file.path(OUT, "consistency_surface.tex"))
-  cat("surface block:\n"); print(SU[, .(source, family, quantity, n_cells, share = round(share_sig_main_sign, 2))]) } else cat("no lead1n cells: surface block skipped\n")
+  cat("surface block:\n"); print(SU[, .(model_set, tier, option, se_type, quantity, n_cells, share = round(share_sig_main_sign, 2))]) } else cat("no lead1n cells: surface block skipped\n")
 
 cat(sprintf("hypotheses x models x estimations: %d; directionally consistent: %d\n", nrow(BY), sum(BY$consistent)))
 print(BY[, .(hyp, model, estimation, n_specs, share_right_sign = round(share_right_sign, 2), share_sig_right = round(share_sig_right, 2), share_sig_wrong = round(share_sig_wrong, 2))])
