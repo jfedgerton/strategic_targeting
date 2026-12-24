@@ -1,6 +1,6 @@
 # GPT code review: monthly stage 2 in the multiverse, extreme-gap option, pairwise surface tests (Dec 24, 2026)
 
-Repo: jfedgerton/strategic_targeting, branch `targeting-multiverse-wip`, the commit that adds this file. Review only the files below. Report findings as JSON (id, file, line, severity, problem, failure scenario, fix). Do not propose new analyses.
+Repo: jfedgerton/strategic_targeting, branch `targeting-multiverse-wip`, the latest commit (the one that adds item 15's questions). Review only the files below. Report findings as JSON (id, file, line, severity, problem, failure scenario, fix). Do not propose new analyses.
 
 ## What changed
 1. `R/lib/s2_cell.R`: `s2_monthly_design()` / `s2_monthly_fit()` / `mnl_avail_monthly()` hold the main model's monthly stage 2, moved unchanged from `R/s2_monthly_main.R` sections 2-3. `joint_fe_cell(..., MD=)` fits the joint and stage-2-alone models on it; `MD = NULL` keeps the old one-shot path for `R/main_table.R` and `R/s2_07_boot_cells.R`. `tie_terms()` now matches `mean_tie_*`.
@@ -20,6 +20,13 @@ Repo: jfedgerton/strategic_targeting, branch `targeting-multiverse-wip`, the com
 12. Main stage 1 is now the staying-out model (PI 2026-12-24). `R/s1_stayout.R`: strategic rivalry with the target (rival_tm1) as one shared control, as in the between-target model (an earlier version split it by mode and type; the PI reverted to a single control); dropped with --controls=none or --rivalry=0; iteration limit 60 -> 300 (the validity rule is otherwise unchanged).
 
 Extra questions: does the 1/(n x k) weighting keep each dispute's total weight at most 1 under every tie rule? Is any choice set left with the initiator's other onset target? Does `controls=none` still drop the rivalry term? Do the seven-field configurations parse everywhere they are read?
+
+## Added at the end of Dec 24 (paper results; opt-in, no sweep cell changes)
+13. `R/s1_stayout.R --infl=1` writes `s1_stayout_influence.rds` (dfbeta summed by `clus`: dispute for war strata, `n<ccode>_<year>` for sampled no-war strata). `R/s2_monthly_main.R` writes `s2_influence.rds` (always) and, with `--save_design=1`, `s2_design_gaps.rds` (gaps to each side; `sA_` = gaps to side B, `sB_` = gaps to side A). `--goal_shift=terr` (point fit only) adds `sA_*_terr` / `sB_*_terr` to the A, O and B designs; terr_war = any stage-1 originator of the dispute with a GML territorial revisionist claim.
+14. `R/paper_roles.R` (new): five role surfaces; within-stage pairs (staying-out coal-bil with its three-way V; B-A, O-A, O-B with the MNL V) and six cross-stage shape tests on the STAYING-OUT stage 1, joint covariance `stack_cov(I1, I2)`. Checks: coefficients equal `s1_stayout_coef.csv`; the stacked V11 block equals `s1_stayout_vcov_disp.csv`.
+15. `R/paper_positions.R` (new): each role's chosen target or side ranked within its own choice set (share of the other options weaker / less central) and in absolute terms (capability ratio, share more central), territorial vs not; joiner options = every open (dispute, side) option of the same role for that state in the same calendar month (GML onset month, COW where GML lacks the dispute); 95% bootstrap over choices, seed 123.
+
+Extra questions for 13-15: Is mixing the three-way V (within stage 1) with dispute-clustered influence (cross-stage) consistent, and does treating each no-war state-year as its own unit understate V11? Does `--goal_shift=terr` touch any non-opt-in path? Is the joiner option set (same calendar month) built correctly, and can the onset-month fallback misplace a dispute? Is the stage-1 rank computed against the right choice set after the 1/k change?
 
 ## Questions
 - Is the minimum-distance shape test correct, including its boundary case (c_hat at the upper search limit, where T -> b2' V22^-1 b2)?
