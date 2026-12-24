@@ -8,10 +8,10 @@ MV <- opt("mv"); MAINS <- opt("main_spec"); stopifnot(!is.null(MV), !is.null(MAI
 RQ <- file.path(MV, "roar"); SUM <- file.path(MV, "summary"); dir.create(SUM, showWarnings = FALSE)
 commit <- readLines(file.path(RQ, "commit.txt"))
 ## ---- 1. census over the three task lists ----
-cen <- rbindlist(lapply(c("sweep", "so", "tw"), function(k) { f <- file.path(RQ, sprintf("tasks_%s.tsv", k)); if (!file.exists(f)) return(NULL)
+cen <- rbindlist(lapply(c("sweep", "so", "tw"), function(k) { f <- file.path(RQ, sprintf("tasks_%s.tsv", k)); if (!file.exists(f) || file.size(f) == 0) return(NULL)
   t <- fread(f, sep = "\t", header = FALSE, col.names = c("key", "kind", "cmd"), quote = ""); sk <- gsub("/", "__", t$key)
   okc <- vapply(file.path(RQ, "status", paste0(sk, ".ok")), function(x) file.exists(x) && any(readLines(x) == paste("commit", commit)), TRUE)
-  data.table(list = k, key = t$key, state = fifelse(okc, "ok", fifelse(file.exists(file.path(RQ, "status", paste0(sk, ".gaps"))), "gaps",
+  data.table(list = k, task = t$key, state = fifelse(okc, "ok", fifelse(file.exists(file.path(RQ, "status", paste0(sk, ".gaps"))), "gaps",
                                                        fifelse(file.exists(file.path(RQ, "status", paste0(sk, ".fail"))), "fail", "missing")))) }))
 fwrite(cen, file.path(SUM, "roar_census.csv")); print(dcast(cen[, .N, by = .(list, state)], list ~ state, value.var = "N", fill = 0))
 ## run time and memory of finished tasks (for sizing reruns)

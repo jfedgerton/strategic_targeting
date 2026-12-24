@@ -111,8 +111,8 @@ for M in $MODELS; do [[ $M == A_lead1n* || $M == A_leadseq ]] || continue; for C
 git rev-parse --short HEAD > $RQ/commit.txt
 NS=$(wc -l < $RQ/tasks_sweep.tsv | tr -d ' '); NO=$(wc -l < $RQ/tasks_so.tsv | tr -d ' '); NT=$(wc -l < $RQ/tasks_tw.tsv | tr -d ' ')
 NSC=$(cut -f3 $RQ/tasks_sweep.tsv | grep -o -- "--specs=[^ ]*" | tr -cd ';\n' | awk '{n += length($0) + 1} END {print n + 0}')
-## cost (my estimates, to be replaced by the mechanics check's timings): 2 min per sweep measure, 1.5 min per staying-out measure, 45 min per two-way cell
+## cost (cloud dry run, Dec 24: 3.4 min per sweep measure, about 1.5 min per staying-out measure; two-way 45 min is a guess): replace with the Roar check timings
 echo "tasks: sweep $NS (about $NSC measure cells), staying out $NO, two-way $NT | commit $(cat $RQ/commit.txt) | lists in $RQ"
 awk -v a="$NSC" -v b="$(cut -f3 $RQ/tasks_so.tsv | awk '{print NF - 9}' | paste -sd+ - | bc 2>/dev/null || echo 0)" -v c="$NT" \
-  'BEGIN { h = (a * 2 + b * 1.5 + c * 45) / 60; printf "estimated CPU-hours: %.0f (sweep %.0f, staying out %.0f, two-way %.0f); on 100 open cores about %.1f h wall\n", h, a*2/60, b*1.5/60, c*45/60, h / 100 }'
+  'BEGIN { h = (a * 3.4 + b * 1.5 + c * 45) / 60; printf "estimated CPU-hours: %.0f (sweep %.0f, staying out %.0f, two-way %.0f); on 100 open cores about %.1f h wall\n", h, a*3.4/60, b*1.5/60, c*45/60, h / 100 }'
 echo "MV_TASKS_DONE"
