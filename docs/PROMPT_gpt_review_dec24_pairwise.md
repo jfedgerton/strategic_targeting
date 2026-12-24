@@ -17,7 +17,7 @@ Repo: jfedgerton/strategic_targeting, branch `targeting-multiverse-wip`, the com
 10. `mv_lib.sh`: the grid (dumps, lead1n and staying-out configurations, now seven and nine fields) shared by `run_multiverse.sh` and the coming Roar scripts. New one-at-a-time cells: no rivalry (`A_lead1n_o-norivalry`), lowest target (`A_lead1n_o-tgtlowest`, the `lead1ntl` dump). `R/consistency.R` option labels updated.
 11. Labels: "bilateral" reads "single initiator" in figures and consistency labels; the code name `bil` is unchanged.
 
-12. Main stage 1 is now the staying-out model (PI 2026-12-24). `R/s1_stayout.R`: spatial and positional rivalry with the target by mode (solo, coalition), other-only rivalry shared (one coalition case); dropped with --controls=none or --rivalry=0; iteration limit 60 -> 300 (the fit with rivalry by mode needed about 70 iterations; the validity rule is otherwise unchanged).
+12. Main stage 1 is now the staying-out model (PI 2026-12-24). `R/s1_stayout.R`: strategic rivalry with the target (rival_tm1) as one shared control, as in the between-target model (an earlier version split it by mode and type; the PI reverted to a single control); dropped with --controls=none or --rivalry=0; iteration limit 60 -> 300 (the validity rule is otherwise unchanged).
 
 Extra questions: does the 1/(n x k) weighting keep each dispute's total weight at most 1 under every tie rule? Is any choice set left with the initiator's other onset target? Does `controls=none` still drop the rivalry term? Do the seven-field configurations parse everywhere they are read?
 
