@@ -42,8 +42,9 @@ edge_file_of <- function(f) { b <- sub("\\.rds$", "", basename(f)); if (startsWi
 FPF <- c(s2_code_files(RD), script = normalizePath(this_file), s2_build_files(BUILD, "build"), dump = DUMPF, setNames(POSF, paste0("pos:", basename(POSF))),
          setNames(vapply(POSF, edge_file_of, ""), paste0("edges:", basename(vapply(POSF, edge_file_of, "")))), if (!is.null(VAL)) c(validation = VAL))
 s2_fingerprint_check(OUT, FPF[!duplicated(names(FPF))])
+## GPT G-041: the format string has a slot for the decision options (it had four slots for five arguments)
 ## review F10: the model settings are part of an output folder's identity (not hashed files): a folder records them once and refuses others
-mf <- file.path(OUT, "model_settings.txt"); ms <- sprintf("design=%s | s2alone=%s | specs=%s%s%s", DESIGN,   # GPT G-041: was missing the slot for the decision options S2ALONE, if (is.null(ONLYSPECS)) "all" else paste(ONLYSPECS, collapse = ";"),
+mf <- file.path(OUT, "model_settings.txt"); ms <- sprintf("design=%s | s2alone=%s | specs=%s%s%s", DESIGN, S2ALONE, if (is.null(ONLYSPECS)) "all" else paste(ONLYSPECS, collapse = ";"),
               if (identical(dump$variant, "lead1n")) sprintf(" | tie=%s%s", TIE, if (TIE == "rand") paste0(" seed=", TIE_SEED) else "") else "",
               sprintf(" | costart_weight=%s | drop_disp=%s | controls=%s", CSW, if (length(DROPX)) paste(DROPX, collapse = ",") else "none", CTRL))
 if (file.exists(mf)) { if (!identical(readLines(mf), ms)) stop(sprintf("%s was produced with other model settings (%s); use a new --out", OUT, readLines(mf))) } else writeLines(ms, mf)
