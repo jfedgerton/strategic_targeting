@@ -139,7 +139,7 @@ if (!is.null(MANF)) { MN <- fread(MANF, header = FALSE, col.names = c("model_raw
   cat(sprintf("MANIFEST: %d lead1n folders expected, %d found, %d folders outside the manifest left out\n", nrow(MN), nrow(got), n0 - nrow(got)))
   if (nrow(miss)) cat("MANIFEST missing:", paste(miss$model_raw, miss$window, miss$sample, collapse = "; "), "\n") }
 if (nrow(L1)) for (i in seq_len(nrow(SURF))) { q <- SURF[i]; w <- q$axis %in% c("W_curv", "W_surf")
-  for (sv in c("three-way", "dispute")) { stg <- if (sv == "three-way") { if (w) "S1NFW" else "S1NF" } else { if (w) "S1NFDW" else "S1NFD" }
+  for (sv in c("three-way", "dispute + target", "dispute")) { stg <- switch(sv, `three-way` = if (w) "S1NFW" else "S1NF", `dispute + target` = if (w) "S1NFCW" else "S1NFC", dispute = if (w) "S1NFDW" else "S1NFD")
     x <- L1[stage == stg & axis == q$axis & (is.na(q$gap) | gap == q$gap) & is.finite(est) & is.finite(se)]; if (!nrow(x)) next
     x <- score1(copy(x), q, "se"); x[, `:=`(tier = tierof(model), option = optlab(model))]
     SB[[length(SB) + 1L]] <- x[, .(model_set = "between targets", se_type = sv, quantity = q$quantity, n_cells = .N, share_sig_main_sign = mean(sig),
@@ -148,8 +148,9 @@ if (!is.null(SOF) && file.exists(SOF)) { SO <- fread(SOF)[alt == "coal-bil"]
   SO[, option := fifelse(tier == "main", "tie each, weight unit", sub("t-rand[0-9]+", "t-rand", sub("_c-full_r0.25$", "", config)))]
   for (i in seq_len(nrow(SURF))) { q <- SURF[i]
     x <- SO[axis == q$axis & (is.na(q$gap) | gap == q$gap) & is.finite(est)]; if (!nrow(x)) next
-    for (sv in c("three-way", "dispute")) { y <- copy(x)
-      if (is.na(q$sign)) y[, `:=`(sig = (if (sv == "three-way") p else p_disp) < 0.05, wrong = FALSE)] else y <- score1(y, q, if (sv == "three-way") "se" else "se_disp")
+    for (sv in c("three-way", "dispute + target", "dispute")) { y <- copy(x)
+      if (is.na(q$sign)) y[, `:=`(sig = get(switch(sv, `three-way` = "p", `dispute + target` = "p_dt", dispute = "p_disp")) < 0.05, wrong = FALSE)]
+      else y <- score1(y, q, switch(sv, `three-way` = "se", `dispute + target` = "se_dt", dispute = "se_disp"))
       SB[[length(SB) + 1L]] <- y[, .(model_set = "staying out", se_type = sv, quantity = q$quantity, n_cells = .N, share_sig_main_sign = mean(sig),
                                      share_sig_opposite = mean(wrong), median_est = median(est)), by = .(tier, option)] } } } else cat("no staying-out summary given (--stayout): surface block has the sweep cells only\n")
 SU <- rbindlist(SB)

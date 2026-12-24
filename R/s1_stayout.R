@@ -13,8 +13,9 @@
 ##   (1n = the frame's weights; unit = every decision weight 1, audit F04), --drop_disp (comma-separated dispute ids), --controls (full | none).
 ##   Under 1n the type constants k_g are not interpretable as levels against staying out (audit F07); the coefficient file flags them.
 ## Gaps exactly as stage 1: dM = (M_i - M_j) / S_M (S_M recovered from the dump), dR = (R_i - R_j) / gap scale of year t, positions at t - 1.
-## SEs: three-way clustered (initiator, dispute or no-war stratum, target), as s1_vc3w, AND dispute-clustered (s1_vc1w; audit F02). Both are
-##   written for every coefficient, contrast and Wald test (f45 file: se / p three-way, se_disp / p_disp dispute).
+## SEs: three-way clustered (initiator, dispute or no-war stratum, target), as s1_vc3w (main); dispute-clustered (s1_vc1w; audit F02); and
+##   dispute + target two-way (s1_vc_dt, PI 2026-12-24). All three are written for every coefficient, contrast and Wald test (f45 file: se / p
+##   three-way, se_disp / p_disp dispute, se_dt / p_dt dispute + target).
 ## Validity: the fit is refused on any convergence / infinite / singular warning, the sweep's rule (s1_fit_nofe; audit F13).
 ## Bootstrap (--B > 0; PI 2026-12-24, audit F03): war strata resample by DISPUTE (co-starters move together), no-war strata by STATE; a unit
 ##   drawn k times has its strata weighted k (equal to duplicating them, weights being constant within a stratum). The no-war sample and the gap
@@ -118,18 +119,19 @@ fit <- function(dat, wv, init = NULL) { w_ <- character(0); fl <- f; environment
            if (!all(is.finite(coef(m)))) "non-finite coefficients", if (m$iter >= 60L) "iteration limit")
   if (length(bad)) stop("staying-out fit invalid: ", paste(bad, collapse = "; "))
   m }
-vcs <- function(m, dat) list(V3 = s1_vc3w(m, dat[, .(init = c1, disp = clus, c2 = c2)]), VD = s1_vc1w(m, dat$clus))
+vcs <- function(m, dat) list(V3 = s1_vc3w(m, dat[, .(init = c1, disp = clus, c2 = c2)]), VD = s1_vc1w(m, dat$clus), VT = s1_vc_dt(m, dat$clus, dat$c2))
 m <- fit(X, X$wt); vv <- vcs(m, X); b <- coef(m)
 k_note <- if (CSW == "1n") "type constant under 1/n weights: not a level against staying out" else ""
-fwrite(cbind(data.table(term = names(b), est = b, se = sqrt(pmax(diag(vv$V3), 0)), se_disp = sqrt(pmax(diag(vv$VD), 0)),
+fwrite(cbind(data.table(term = names(b), est = b, se = sqrt(pmax(diag(vv$V3), 0)), se_disp = sqrt(pmax(diag(vv$VD), 0)), se_dt = sqrt(pmax(diag(vv$VT), 0)),
                         note = fifelse(grepl("^k_", names(b)), k_note, "")), OPTS), file.path(OUT, "s1_stayout_coef.csv"))
 fwrite(as.data.table(vv$V3, keep.rownames = "term"), file.path(OUT, "s1_stayout_vcov.csv"))
 fwrite(as.data.table(vv$VD, keep.rownames = "term"), file.path(OUT, "s1_stayout_vcov_disp.csv"))
 TYP <- SY[, .(Mi = median(Mi), Rz = 0, maj_i = 0, dem_i = 0, mid_any = 0, lnsys = median(lnsys))]; fwrite(TYP, file.path(OUT, "s1_stayout_typical.csv"))
-f45 <- function(bb, V3, VD) { r3 <- s1_f45_p(s1_f45(bb[SURF], V3[SURF, SURF], dump$roles)); rd <- s1_f45_p(s1_f45(bb[SURF], VD[SURF, SURF], dump$roles))
-  r3[, rk := paste(alt, axis, gap)]; rd[, rk := paste(alt, axis, gap)]; stopifnot(identical(r3$rk, rd$rk))
-  r3[, `:=`(se_disp = rd$se, p_disp = rd$p, est_disp = rd$est)][, rk := NULL][] }
-r <- f45(b, vv$V3, vv$VD); r[axis %in% c("W_curv", "W_surf"), wald_disp := est_disp][, est_disp := NULL]
+f45 <- function(bb, V3, VD, VT) { r3 <- s1_f45_p(s1_f45(bb[SURF], V3[SURF, SURF], dump$roles)); rd <- s1_f45_p(s1_f45(bb[SURF], VD[SURF, SURF], dump$roles))
+  rt <- s1_f45_p(s1_f45(bb[SURF], VT[SURF, SURF], dump$roles))
+  r3[, rk := paste(alt, axis, gap)]; rd[, rk := paste(alt, axis, gap)]; rt[, rk := paste(alt, axis, gap)]; stopifnot(identical(r3$rk, rd$rk), identical(r3$rk, rt$rk))
+  r3[, `:=`(se_disp = rd$se, p_disp = rd$p, est_disp = rd$est, se_dt = rt$se, p_dt = rt$p, est_dt = rt$est)][, rk := NULL][] }
+r <- f45(b, vv$V3, vv$VD, vv$VT); r[axis %in% c("W_curv", "W_surf"), `:=`(wald_disp = est_disp, wald_dt = est_dt)][, c("est_disp", "est_dt") := NULL]
 fwrite(cbind(r, OPTS), file.path(OUT, "s1_stayout_f45.csv"))
 g1 <- function(ax, gp = NA) r[alt == "coal-bil" & axis == ax & (is.na(gp) | gap == gp)]
 say("coal-bil: M %.2f (%.2f; disp %.2f) | R+1 %.2f (%.2f; disp %.2f) | diagonal %.2f (%.2f; disp %.2f) | interaction %.2f (%.2f; disp %.2f) | curvature p %.3g (disp %.3g) | surface p %.3g (disp %.3g)",
