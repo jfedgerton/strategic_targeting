@@ -32,7 +32,9 @@ stamp() { echo "$2" > "$1.stamp.tmp" && mv "$1.stamp.tmp" "$1.stamp"; }
 wtag() { [ "$1" -gt 0 ] && echo "_w${1}d" || echo ""; }
 GAPS=""; gap() { local rc=$1 NM=$2; [ $rc -eq 0 ] && return 0; [ $rc -eq 3 ] && { say "WARNING: $NM finished with ERROR cells (rerun to retry)"; GAPS="$GAPS $NM"; return 0; }; die "$NM failed (exit $rc)"; }
 [ -e $O/.created_by_run_all ] || die "$O is not a run_all.sh output folder"
-[ "${S2_FORCE:-0}" = "1" ] || ! pgrep -f "run_all.sh|R/07_fit_sweep.R" > /dev/null || die "run_all.sh looks still running (S2_FORCE=1 overrides)"
+## Dec 24 2026: the pattern matches a running "bash run_all.sh" (or a stage-1 fit), not a "bash -c ... run_all.sh && ..." chain that launched this
+## script (the old pattern matched that chain and stopped the output_full run after stage 1 on Dec 23)
+[ "${S2_FORCE:-0}" = "1" ] || ! pgrep -f "^(/bin/|/usr/bin/|/opt/homebrew/bin/)?(ba|z)?sh ([^ -][^ ]*/)?run_all\.sh|R/07_fit_sweep\.R" > /dev/null || die "run_all.sh looks still running (S2_FORCE=1 overrides)"
 [ -s $O/layers_dy.rds ] || die "missing $O/layers_dy.rds"
 [ -e data_entry ] || die "data_entry link missing (made by run_all.sh)"
 [ -s $NETDATA/dca_dyad.csv ] || die "missing $NETDATA/dca_dyad.csv"
