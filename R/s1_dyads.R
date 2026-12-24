@@ -8,8 +8,8 @@
 ##   n10        : MIDs of the pair (distinct disputes, counted at the pair's first year in each) with that year in [yr - 14, yr - 5]: the main
 ##                model's log_dy_prior_mids window (lag-3 cell: 10 years before the change window; matches the lead1n dump exactly, PI 2026-12-24,
 ##                audit F09). The name n10 is kept for R/s1_stayout.R.
-##   eligibility (not regressors; PI 2026-12-24, audit F08): sys_i_t / sys_j_t = COW system member in yr; mid_cont = the pair was in a MID
-##                active in both ty and yr (the year-level stand-in for the main frame's already-fighting cut)
+##   eligibility (not regressors; PI 2026-12-24, audit F08): sys_i_t / sys_j_t = COW system member in yr; mid_cont = the pair was in the SAME
+##                MID (dispnum) active in both ty and yr (the year-level stand-in for the main frame's already-fighting cut)
 ## Output: list(DY = data.table keyed a, b, yr; a < b the undirected pair), as R/s1_stayout.R reads it.
 ## Usage: Rscript R/s1_dyads.R --out=<DY.rds> [--first=1816] [--last=2014] [--check=<old DY.rds>]
 suppressPackageStartupMessages({ library(data.table); library(dplyr); library(peacesciencer) })
@@ -49,8 +49,11 @@ D <- merge(D, nn, by = c("c1", "c2", "yr"), all.x = TRUE); D[is.na(n10), n10 := 
 sy <- as.data.table(create_stateyears(system = "cow", subset_years = (FIRST + 1L):LAST))[, .(ccode = as.integer(ccode), year = as.integer(year))]
 sk <- paste(sy$ccode, sy$year)
 D[, `:=`(sys_i_t = as.integer(paste(c1, yr) %in% sk), sys_j_t = as.integer(paste(c2, yr) %in% sk))]
-act_t <- copy(act)[, .(c1, c2, yr = ty, a_t = 1L)]
-D <- merge(D, act_t, by = c("c1", "c2", "yr"), all.x = TRUE); D[, mid_cont := as.integer(mid_tm1 == 1L & !is.na(a_t))][, a_t := NULL]
+## mid_cont: the SAME dispute (dispnum) is active for the pair in ty and in yr (GPT G-042: pair activity alone conflated consecutive disputes)
+ad <- unique(rbind(dd[, .(c1 = ccode1, c2 = ccode2, dispnum, year)], dd[, .(c1 = ccode2, c2 = ccode1, dispnum, year)]))
+cont <- unique(merge(ad, ad[, .(c1, c2, dispnum, year = year - 1L)], by = c("c1", "c2", "dispnum", "year"))[, .(c1, c2, yr = year + 1L, a_t = 1L)])
+D <- merge(D, cont, by = c("c1", "c2", "yr"), all.x = TRUE); D[, mid_cont := as.integer(!is.na(a_t))][, a_t := NULL]
+stopifnot(all(D$mid_tm1[D$mid_cont == 1L] == 1L))
 D[, `:=`(a = pmin(c1, c2), b = pmax(c1, c2))]
 setcolorder(D, c("a", "b", "yr", "c2", "ty", "c1", "contig_tm1", "lcapdist_raw", "dem_i", "dem_j", "ally_tm1", "maj_i", "maj_j", "mid_tm1", "n10", "sys_i_t", "sys_j_t", "mid_cont"))
 setkey(D, a, b, yr)

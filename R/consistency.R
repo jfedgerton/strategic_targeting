@@ -17,7 +17,7 @@ suppressPackageStartupMessages({ library(data.table); library(ggplot2) })
 args <- commandArgs(trailingOnly = TRUE)
 opt <- function(name, default = NULL) { a <- grep(paste0("^--", name, "="), args, value = TRUE); if (length(a)) sub(paste0("^--", name, "="), "", a) else default }
 STATUS <- opt("status", "complete"); stopifnot(STATUS %in% c("complete", "incomplete"))   # GPT G-028
-SOF <- opt("stayout"); ROOT <- opt("sweep_root"); DIRF <- opt("directions"); MAINS <- opt("main_spec"); HYPS <- opt("hyper_spec"); OUT <- opt("out")
+SOF <- opt("stayout"); MANF <- opt("lead1n_manifest"); ROOT <- opt("sweep_root"); DIRF <- opt("directions"); MAINS <- opt("main_spec"); HYPS <- opt("hyper_spec"); OUT <- opt("out")
 stopifnot(!is.null(ROOT), dir.exists(ROOT), !is.null(OUT), file.exists(DIRF), !is.null(MAINS), !is.null(HYPS))
 dir.create(OUT, showWarnings = FALSE, recursive = TRUE)
 set.seed(123)
@@ -106,7 +106,7 @@ writeLines(lines, file.path(OUT, "consistency_by_hypothesis.tex"))
 
 ## ---- specification curves (joint estimation; model C recruitment rows for H2 / H3) ----
 P <- S[estimation %in% c("joint", "joint_recruitment", "stage1_alone")]   # review F7: stage-1 hypotheses on the between-target S1NF (the doc's main statistic)
-P[, family := sub("_(dispwt|dropcoal|lead1n.*|lead1|leadonly|leadentry)$", "", model)]   # audit F12: lead1n before lead1   # A, B:coal1, B:coal2p, C (colour)
+P[, family := sub("_(dispwt|dropcoal|lead1n[^:]*|lead1|leadonly|leadentry)(:.*)?$", "\\2", model)]   # audit F12 / GPT G-045: lead1n before lead1; keeps a B role suffix (B_dispwt:coal1 -> B:coal1)   # A, B:coal1, B:coal2p, C (colour)
 P[, frame := fcase(grepl("_dispwt", model), "dispute-weighted", grepl("_dropcoal", model), "top-6 coalition disputes dropped",   # shape
                     grepl("_lead1n", model), "whoever started the war, lead1n (main)", grepl("_lead1", model), "one decision per dispute, lowest code", grepl("_leadonly", model), "COW originators only",
                     grepl("_leadentry", model), "COW originators, entry-weighted", default = "per event")]
@@ -133,6 +133,11 @@ score1 <- function(x, q, se_col, p_col = NULL) {
   x }
 SB <- list()
 L1 <- C[grepl("^A_lead1n", model) & alt == "coal-bil"]
+if (!is.null(MANF)) { MN <- fread(MANF, header = FALSE, col.names = c("model_raw", "window", "sample"), sep = "\t")   # GPT G-044: only the folders the current settings imply
+  n0 <- uniqueN(L1[, .(model_raw, window, sample)]); L1 <- L1[MN, on = .(model_raw, window, sample), nomatch = NULL]
+  got <- unique(L1[, .(model_raw, window, sample)]); miss <- MN[!got, on = .(model_raw, window, sample)]
+  cat(sprintf("MANIFEST: %d lead1n folders expected, %d found, %d folders outside the manifest left out\n", nrow(MN), nrow(got), n0 - nrow(got)))
+  if (nrow(miss)) cat("MANIFEST missing:", paste(miss$model_raw, miss$window, miss$sample, collapse = "; "), "\n") }
 if (nrow(L1)) for (i in seq_len(nrow(SURF))) { q <- SURF[i]; w <- q$axis %in% c("W_curv", "W_surf")
   for (sv in c("three-way", "dispute")) { stg <- if (sv == "three-way") { if (w) "S1NFW" else "S1NF" } else { if (w) "S1NFDW" else "S1NFD" }
     x <- L1[stage == stg & axis == q$axis & (is.na(q$gap) | gap == q$gap) & is.finite(est) & is.finite(se)]; if (!nrow(x)) next

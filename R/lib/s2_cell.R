@@ -210,12 +210,13 @@ S1_SIDE_COLS <- list(lead = c("lead", "lead"), tw = c("tw", "tw"))
 ## divided by n_start). rule = "each" (main: unchanged), "avg" (one decision per dispute: the lowest-ccode co-starter's event and controls, with
 ## the gaps taken from the co-starters' MEAN capability share and MEAN PageRank, each 1/n), "rand" (one co-starter per dispute drawn with
 ## `seed`), "lowest", "strongest", "weakest", "central", "isolated" (one co-starter per dispute by that rule). One-per-dispute rules restore the
-## weight (w * n_start). Bilateral and single-starter decisions are never touched.
+## the dispute's total chosen weight (the sum over its co-starters; GPT G-040: was w * n_start, wrong if co-starter weights differ). Bilateral and
+## single-starter decisions are never touched.
 TIE_RULES <- c("each", "avg", "rand", "lowest", "strongest", "weakest", "central", "isolated")
 s1_tie_rule <- function(D, rule, key, R, PV, roles, seed = 123L) {
   stopifnot(rule %in% TIE_RULES, "n_start" %in% names(D)); if (rule == "each") return(D)
   D <- copy(D); kk <- paste(key$ccode, key$year); pk <- paste(PV$ccode, PV$year)
-  ch <- unique(D[chosen == 1L, .(ev_id, disp, c1, c2, yr, n_start)]); stopifnot(!anyDuplicated(ch$ev_id))
+  ch <- unique(D[chosen == 1L, .(ev_id, disp, c1, c2, yr, n_start, w)]); stopifnot(!anyDuplicated(ch$ev_id))
   tie <- ch[n_start > 1L]; if (!nrow(tie)) return(D)
   cnt <- tie[, .(N = .N, n = n_start[1]), by = disp]; stopifnot(all(cnt$N == cnt$n))   # every co-starter of a tied dispute is present
   tie[, `:=`(Mi = PV$M[match(paste(c1, yr - 1L), pk)], Ri = R[match(paste(c1, yr - 1L), kk)])]; stopifnot(!anyNA(tie[, .(Mi, Ri)]))
@@ -225,7 +226,8 @@ s1_tie_rule <- function(D, rule, key, R, PV, roles, seed = 123L) {
     central = tie[order(disp, -Ri, c1)][, .SD[1], by = disp]$ev_id, isolated = tie[order(disp, Ri, c1)][, .SD[1], by = disp]$ev_id,
     rand = { set.seed(seed); tie[order(disp, c1, c2)][, .(ev_id = ev_id[sample.int(.N, 1L)]), by = disp]$ev_id })
   stopifnot(length(keep) == uniqueN(tie$disp))
-  D <- D[!(ev_id %in% setdiff(tie$ev_id, keep))]; D[ev_id %in% keep, w := w * n_start]
+  tot <- tie[, .(wt = sum(w)), by = disp]
+  D <- D[!(ev_id %in% setdiff(tie$ev_id, keep))]; D[ev_id %in% keep, w := tot$wt[match(disp, tot$disp)]]
   if (rule == "avg") {
     av <- tie[, .(mcs = mean(exp(Mi)), mpr = mean(exp(Ri))), by = disp]; av <- merge(av, tie[ev_id %in% keep, .(disp, ev_id)], by = "disp")
     D[, `:=`(Mi_ = PV$M[match(paste(c1, yr - 1L), pk)], Mj_ = PV$M[match(paste(c2, yr - 1L), pk)], Rj_ = R[match(paste(c2, yr - 1L), kk)])]

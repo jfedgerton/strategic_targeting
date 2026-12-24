@@ -35,4 +35,8 @@ stopifnot(abs(a$dMR_coal - a$dM * a$dR) < 1e-12, a$dM_bil == 0)
 stopifnot(isTRUE(all.equal(A[ev_id == 4L, .(dM, dR)], D[ev_id == 4L, .(dM, dR)], check.attributes = FALSE)))
 ## a dispute missing one of its co-starters fails loudly
 bad <- D[!(ev_id == 3L)]; stopifnot(inherits(try(s1_tie_rule(bad, "lowest", key, R, PV, roles), silent = TRUE), "try-error"))
+## GPT G-040: unequal co-starter weights (e.g. 0.25 / 0.25 / 0.50): every one-per-dispute rule keeps the dispute's TOTAL chosen weight
+U <- copy(D); U[disp == 10L & c1 == 1L, w := 0.25]; U[disp == 10L & c1 == 2L, w := 0.25]; U[disp == 10L & c1 == 3L, w := 0.50]
+for (rule in c("lowest", "strongest", "weakest", "central", "isolated", "avg")) { k <- unique(s1_tie_rule(U, rule, key, R, PV, roles)[chosen == 1L & disp == 10L, .(ev_id, w)])
+  stopifnot(nrow(k) == 1L, abs(k$w - 1) < 1e-12) }
 cat("test_tie_rules: all checks passed\n")

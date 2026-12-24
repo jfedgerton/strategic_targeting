@@ -64,6 +64,16 @@ say "model multiverse | commit $(git rev-parse --short HEAD) | out $MV | models 
 base_dump() { echo $O/dumps/long_init_bon$(wtag $1)_relyear_$2.rds; }
 model_dump() { local M=$1 W=$2 SM=$3; case $M in A) base_dump $W $SM;; C) echo $MV/dumps/pool$(wtag $W)_$SM.rds;; A_dispwt) echo $MV/dumps/dispwt$(wtag $W)_$SM.rds;; A_dropcoal) echo $MV/dumps/dropcoal6$(wtag $W)_$SM.rds;; C_dispwt) echo $MV/dumps/dispwt_pool$(wtag $W)_$SM.rds;; C_dropcoal) echo $MV/dumps/dropcoal6_pool$(wtag $W)_$SM.rds;; B) echo $MV/dumps/count$(wtag $W)_$SM.rds;; B_dispwt) echo $MV/dumps/dispwt_count$(wtag $W)_$SM.rds;; B_dropcoal) echo $MV/dumps/dropcoal6_count$(wtag $W)_$SM.rds;; A_lead1) echo $MV/dumps/lead1$(wtag $W)_$SM.rds;; A_leadonly) echo $MV/dumps/leadonly$(wtag $W)_$SM.rds;; A_leadentry) echo $MV/dumps/leadentry$(wtag $W)_$SM.rds;; A_lead1n|A_lead1n_dec|A_lead1n_one) echo $MV/dumps/lead1n$(wtag $W)_$SM.rds;; esac; }
 
+## lead1n decision grid (header): configurations "tie|weight|drop|controls" of a model, and the sweep folder of one configuration
+lead1n_cfgs() { case $1 in
+    A_lead1n) echo "each|1n|none|full";;
+    A_lead1n_dec) local c="" t_ w_; for t_ in each avg lowest strongest weakest central isolated $(for s_ in ${MV_TIE_SEEDS:-}; do printf "rand:%s " $s_; done); do
+                    for w_ in 1n unit; do [ "$t_|$w_" = "each|1n" ] || c="$c $t_|$w_|none|full"; done; done; echo $c;;
+    A_lead1n_one) echo "each|1n|31|full each|1n|none|none";;
+    *) echo none;; esac; }
+lead1n_outm() { local M=$1 CF=$2 t_ w_ d_ c_; [ "$CF" = none ] && { echo $M; return; }; IFS='|' read -r t_ w_ d_ c_ <<< "$CF"
+  case $M in A_lead1n_dec) echo ${M%_dec}_t-${t_/:/}_w-$w_;; A_lead1n_one) if [ "$d_" != none ]; then echo ${M%_one}_o-drop$d_; else echo ${M%_one}_o-ctrl$c_; fi;; *) echo $M;; esac; }
+
 ## ---- 1. variant dumps ----
 if has 1; then
   for W in $MVW; do for SM in fmid mid; do
@@ -98,18 +108,12 @@ if has 2; then
     ## stage 1 only, so their stage-2-alone fit would repeat A's (or C's, or the dropcoal frame's) exactly.
     S2A=0; case $M in A|C|A_dropcoal|C_dropcoal) S2A=1;; esac
     SPECARG=""; [[ $M == *_* && $M != A_lead1 && $M != A_lead1n ]] && SPECARG="--specs=$NAMED"   # A_lead1 / A_lead1n (MAIN stage 1) sweep every measure
-    ## PI 2026-12-24 decision grid (header): one sweep folder per configuration "tie|weight|drop|controls"
-    CFGS="none"; case $M in
-      A_lead1n) CFGS="each|1n|none|full";;
-      A_lead1n_dec) CFGS=""; for t_ in each avg lowest strongest weakest central isolated $(for s_ in ${MV_TIE_SEEDS:-}; do printf "rand:%s " $s_; done); do
-                      for w_ in 1n unit; do [ "$t_|$w_" = "each|1n" ] || CFGS="$CFGS $t_|$w_|none|full"; done; done;;
-      A_lead1n_one) CFGS="each|1n|31|full each|1n|none|none";; esac
-    for CF in $CFGS; do
-      TIEARG=""; OUTM=$M
+    ## PI 2026-12-24 decision grid (header): one sweep folder per configuration "tie|weight|drop|controls" (lead1n_cfgs, lead1n_outm)
+    for CF in $(lead1n_cfgs $M); do
+      TIEARG=""; OUTM=$(lead1n_outm $M "$CF")
       if [ "$CF" != none ]; then IFS='|' read -r t_ w_ d_ c_ <<< "$CF"
         case $t_ in rand:*) TIEARG="--tie=rand --tie_seed=${t_#rand:}";; *) TIEARG="--tie=$t_";; esac
         TIEARG="$TIEARG --costart_weight=$w_ --controls=$c_"; [ "$d_" = none ] || TIEARG="$TIEARG --drop_disp=$d_"
-        case $M in A_lead1n_dec) OUTM=${M%_dec}_t-${t_/:/}_w-$w_;; A_lead1n_one) if [ "$d_" != none ]; then OUTM=${M%_one}_o-drop$d_; else OUTM=${M%_one}_o-ctrl$c_; fi;; esac
       fi
       runR "measures|census|S2_SWEEP_DONE|S2_SWEEP_GAPS|Error" R/s2_05_sweep.R --build=$BLD --dump=$DP --edges_dir=$S2/edges --out=$MV/sweep/${OUTM}/w${W}_${SM} \
         --positions=$ALLPOS --design=$DES --s2alone=$S2A --cores=$CORES --max_cells=$MAXC $SPECARG $TIEARG && rc=0 || rc=$?
@@ -194,8 +198,9 @@ if has 5; then
       done <<< "$SPL"
     done
   done; done; wait
-  NF=0; while IFS=$'\t' read -r od tier; do [ -e $od.err ] && NF=$((NF + 1)); done < $VIS
-  [ "$NF" -gt 0 ] && { say "WARNING: $NF staying-out cells failed (see the .err files listed in $VIS; rerun to retry)"; SOFAIL=" stayout:$NF"; }
+  ## GPT G-043: `wait` does not report a child's failure, so every visited cell must carry a current .ok (a killed worker leaves none)
+  NF=0; while IFS=$'\t' read -r od tier; do [ -e $od.ok ] || NF=$((NF + 1)); done < $VIS
+  [ "$NF" -gt 0 ] && { say "WARNING: $NF visited staying-out cells have no .ok (failed or killed; .err files where written; listed in $VIS; rerun to retry)"; SOFAIL=" stayout:$NF"; }
   runR "STAYOUT_SUMMARY|Error" -e 'library(data.table); a <- commandArgs(TRUE); d <- a[1]; v <- fread(a[2], header = FALSE, col.names = c("od", "tier"), sep = "\t")
     v <- unique(v)[file.exists(paste0(od, ".ok"))]
     X <- rbindlist(lapply(seq_len(nrow(v)), function(i) { od <- v$od[i]; p <- strsplit(sub(paste0("^", d, "/"), "", od), "/")[[1]]
@@ -210,7 +215,11 @@ fi
 ## ---- 3. directional-consistency summary ----
 if has 3; then
   ST="complete"; [ -n "$GAPS" ] && ST="incomplete"   # GPT G-028: a summary of a sweep with gaps is marked provisional
-  runR "CONSISTENCY_DONE|consistent|INCOMPLETE|Error" R/consistency.R --status=$ST --sweep_root=$MV/sweep --directions=docs/consistency_directions.md --main_spec="$MAIN_SPEC" \
+  ## GPT G-044: the surface block reads only the lead1n sweep folders that the current MV_MODELS / MV_TIE_SEEDS / MV_WINDOWS imply
+  MAN=$MV/summary/lead1n_manifest.txt; : > $MAN
+  for M in $MODELS; do [[ $M == A_lead1n* ]] || continue; for CF in $(lead1n_cfgs $M); do OM=$(lead1n_outm $M "$CF")
+    for W in $MVW; do for SM in fmid mid; do printf "%s\t%s\t%s\n" "$OM" "$W" "$SM" >> $MAN; done; done; done; done
+  runR "CONSISTENCY_DONE|consistent|INCOMPLETE|MANIFEST|Error" R/consistency.R --lead1n_manifest=$MAN --status=$ST --sweep_root=$MV/sweep --directions=docs/consistency_directions.md --main_spec="$MAIN_SPEC" \
     --hyper_spec='Graw_hyper_book|igo+def+off+dca+pta|pr' --stayout=$MV/summary/stayout_all.csv --out=$MV/summary || die "consistency summary failed"
   say "3 consistency summary done"
 fi
