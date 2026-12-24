@@ -52,13 +52,15 @@ say("build %s (W %d) | main frame %s: %d decisions, %d coalition | spec %s", BUI
 ## bootstrapped with the rest (R/lib/s2_cell.R s1_side_gaps, S1_SIDE_COLS). The main model (lead gaps, full choice set) is unchanged.
 CLF <- file.path(BUILD, "s2_classification_w0_6.rds"); stopifnot(file.exists(CLF))
 CL1 <- as.data.table(readRDS(CLF))[W == W_REF]; stopifnot(nrow(CL1) > 0L)
+## the side-gap columns are robustness for the attacker's OWN gaps; under --tie=avg the gaps are already co-starter averages, so they are skipped
+if (TIE == "avg") { DSC <- list(); say("F-02 side-gap columns skipped under --tie=avg (gaps are co-starter averages)") } else {
 SG <- s1_side_gaps(D, CL1, key, R, as.data.table(B$SI$PV)[, .(ccode, year, M)], E)
 DSC <- lapply(S1_SIDE_COLS, function(v) s1_regap(SG$D[is_partner == FALSE], v[1], v[2], ROLES))
 fwrite(SG$PT, file.path(OUT, "f02_partners.csv"))
 say("F-02: %d onset partners over %d coalition decisions (1 to %d each; %d partner rows left their coalition's choice set); median coalition gap shift: M sum %.2f tw %.2f, R sum %.2f tw %.2f",
     nrow(SG$PT), uniqueN(SG$PT$ev_id), max(SG$PT[, .N, by = ev_id]$N), SG$D[is_partner == TRUE, .N],
     SG$D[chosen == 1L & type == 1L, median(dM_sum - dM_lead)], SG$D[chosen == 1L & type == 1L, median(dM_tw - dM_lead)],
-    SG$D[chosen == 1L & type == 1L, median(dR_sum - dR_lead)], SG$D[chosen == 1L & type == 1L, median(dR_tw - dR_lead)])
+    SG$D[chosen == 1L & type == 1L, median(dR_sum - dR_lead)], SG$D[chosen == 1L & type == 1L, median(dR_tw - dR_lead)]) }
 ## F-04/05 rows for one stage-1 fit: the surface pieces (s1_f45) and the five coal - bil coefficient differences (for the bootstrap Wald)
 f45_fit <- function(Dx, m, vc) { if (!is.null(m)) { Dx <- copy(Dx); Dx[, w := w * m[as.character(disp)]]; Dx <- Dx[w > 0] }
   mm <- s1_fit_nofe(Dx, dump); b <- coef(mm); k <- names(b) %in% s1_terms(dump); V <- if (vc) s1_vc3w(mm, Dx)[k, k] else NULL
@@ -243,7 +245,7 @@ if (length(todo)) for (st in seq(1, length(todo), by = BLOCK)) {   # G-034: a fi
   saveRDS(list(M = DR, sig = SIG), paste0(DRF, ".tmp")); stopifnot(file.rename(paste0(DRF, ".tmp"), DRF))
   say("bootstrap: %d of %d draws done (%d failed so far)", sum(rowSums(!is.na(DR)) > 0), NB, sum(rowSums(!is.na(DR)) == 0 & seq_len(NB) %in% todo[seq_len(st + length(ii) - 1L)])) }
 one <- !grepl("^TW:", QN); ok <- rowSums(is.na(DR[, one & !grepl("^O:", QN) & !grepl("^F45\\.", QN), drop = FALSE])) == 0
-for (cn in names(S1_SIDE_COLS)) say("F-02 column %s: %d of %d usable draws fit", cn, sum(ok & is.finite(DR[, paste0("F45.", cn, ".coal-bil.M.-1")])), sum(ok))
+for (cn in names(DSC)) say("F-02 column %s: %d of %d usable draws fit", cn, sum(ok & is.finite(DR[, paste0("F45.", cn, ".coal-bil.M.-1")])), sum(ok))
 say("bootstrap: %d of %d draws usable (one-way)", sum(ok), NB); if (sum(ok) < 0.9 * NB) stop(sprintf("only %d of %d bootstrap draws usable", sum(ok), NB))
 okT <- rep(TRUE, NB); TWFAIL <- FALSE
 if (TWOWAY == 1L) { okT <- ok & DR[, "TW:converged"] %in% 1 & rowSums(is.na(DR[, grepl("^TW:", QN) & !grepl("^TW:O:", QN) & !grepl("^TW:F45\\.", QN), drop = FALSE])) == 0

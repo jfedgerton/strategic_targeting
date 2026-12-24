@@ -11,10 +11,11 @@ this_file <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TR
 for (f in c("s2.R", "s2_fit.R", "sry.R", "s2_cell.R", "grid.R")) source(file.path(RD, "lib", f))
 args <- commandArgs(trailingOnly = TRUE)
 opt <- function(name, default = NULL) { a <- grep(paste0("^--", name, "="), args, value = TRUE); if (length(a)) sub(paste0("^--", name, "="), "", a) else default }
-known <- c("build", "dump", "edges_dir", "out", "positions", "validation", "set", "chunk", "cores", "max_cells", "design", "s2alone", "specs")
+known <- c("build", "dump", "edges_dir", "out", "positions", "validation", "set", "chunk", "cores", "max_cells", "design", "s2alone", "specs", "tie", "tie_seed")
 fl <- sub("^--([a-z0-9_]+)=.*$", "\\1", args); if (any(!fl %in% known) || anyDuplicated(fl)) stop("unknown or duplicated option: ", paste(fl, collapse = " "))
 BUILD <- opt("build"); DUMPF <- opt("dump"); EDIR <- opt("edges_dir"); OUT <- opt("out"); POSF <- strsplit(opt("positions", ""), ",")[[1]]
 DESIGN <- opt("design", "ref"); stopifnot(DESIGN %in% c("ref", "C")); S2ALONE <- opt("s2alone", "0") == "1"; ONLYSPECS <- if (is.null(opt("specs"))) NULL else strsplit(opt("specs"), ";", fixed = TRUE)[[1]]   # named measures only (robustness frames)   # PI 2026-12-19: "C" = model C (pooled stage-1 dump + S2_DESIGN_C)
+TIE <- opt("tie", "each"); TIE_SEED <- as.integer(opt("tie_seed", "123")); stopifnot(TIE %in% TIE_RULES)   # PI 2026-12-23: co-starter tie rule (lead1n frame only)
 VAL <- opt("validation"); SET <- opt("set", "all"); CHUNK <- as.integer(opt("chunk", "50")); CORES <- as.integer(opt("cores", "4")); MAXC <- as.integer(opt("max_cells", "0"))
 stopifnot(!is.null(BUILD), !is.null(DUMPF), !is.null(EDIR), !is.null(OUT), length(POSF) > 0, all(file.exists(POSF)), SET %in% c("all", "plausible"), SET == "all" || !is.null(VAL))
 dir.create(OUT, showWarnings = FALSE, recursive = TRUE)
@@ -26,8 +27,10 @@ B <- s2_base(BUILD); W_REF <- B$window; dump <- readRDS(DUMPF)
 cm <- if (is.null(dump$coorig_months)) 0L else as.integer(dump$coorig_months)
 smp <- c(stage1 = "fmid", gml = "fmid", mid = "mid")[[B$meta$fatal_def]]
 ## PI 2026-12-19 / G-031: model and lead-frame variants of the init frame (_lead1/_leadonly/_leadentry, PI 2026-12-21) (06_make_variants.R: _count, _dispwt, _dropcoalN, _pool) are allowed; model C needs the pooled frame
-if (!grepl("^init(_dispwt|_dropcoal[0-9]+|_lead1|_leadonly|_leadentry)?(_count|_pool)?$", dump$types) || cm != W_REF || dump$sample != smp) stop(sprintf("dump (%s, window %d, %s) does not match the build (init[variant], window %d, %s)", dump$types, cm, dump$sample, W_REF, smp))
+if (!grepl("^init(_dispwt|_dropcoal[0-9]+|_lead1|_lead1n|_leadonly|_leadentry)?(_count|_pool)?$", dump$types) || cm != W_REF || dump$sample != smp) stop(sprintf("dump (%s, window %d, %s) does not match the build (init[variant], window %d, %s)", dump$types, cm, dump$sample, W_REF, smp))
 if ((DESIGN == "C") != grepl("_pool$", dump$types)) stop("--design=C requires the pooled (_pool) dump and the pooled dump requires --design=C")
+if (TIE != "each" && !identical(dump$variant, "lead1n")) stop("--tie needs the lead1n frame (06_make_variants.R --variant=lead1n)")
+PVT <- as.data.table(B$SI$PV)[, .(ccode, year, M)]
 DROPD <- if (is.null(dump$dropped_disputes)) character(0) else as.character(dump$dropped_disputes)   # dropcoal: the same disputes leave stage 2
 logf("stage-2 sweep %s | build %s (window %d, fatal_def %s) | dump %s (%s) | design %s | stage-2 alone %s | set %s | cores %d", format(Sys.time()), BUILD, W_REF, B$meta$fatal_def, basename(DUMPF), dump$types, DESIGN, S2ALONE, SET, CORES)
 arm_of <- function(f) { b <- basename(f); if (grepl("^positions_igo_arm", b)) "igo" else if (grepl("^positions_core_", b)) "core" else if (grepl("^positions_dipl_", b)) "dipl" else stop("cannot tell arm of ", b) }
@@ -36,7 +39,8 @@ FPF <- c(s2_code_files(RD), script = normalizePath(this_file), s2_build_files(BU
          setNames(vapply(POSF, edge_file_of, ""), paste0("edges:", basename(vapply(POSF, edge_file_of, "")))), if (!is.null(VAL)) c(validation = VAL))
 s2_fingerprint_check(OUT, FPF[!duplicated(names(FPF))])
 ## review F10: the model settings are part of an output folder's identity (not hashed files): a folder records them once and refuses others
-mf <- file.path(OUT, "model_settings.txt"); ms <- sprintf("design=%s | s2alone=%s | specs=%s", DESIGN, S2ALONE, if (is.null(ONLYSPECS)) "all" else paste(ONLYSPECS, collapse = ";"))
+mf <- file.path(OUT, "model_settings.txt"); ms <- sprintf("design=%s | s2alone=%s | specs=%s%s", DESIGN, S2ALONE, if (is.null(ONLYSPECS)) "all" else paste(ONLYSPECS, collapse = ";"),
+              if (identical(dump$variant, "lead1n")) sprintf(" | tie=%s%s", TIE, if (TIE == "rand") paste0(" seed=", TIE_SEED) else "") else "")
 if (file.exists(mf)) { if (!identical(readLines(mf), ms)) stop(sprintf("%s was produced with other model settings (%s); use a new --out", OUT, readLines(mf))) } else writeLines(ms, mf)
 if (!is.null(ONLYSPECS) && !any(vapply(POSF, function(f) any(ONLYSPECS %in% colnames(readRDS(f)$R)), TRUE))) stop("--specs matched no measure in the positions files")
 PLAUS <- if (SET == "plausible") { v <- fread(VAL); v[plausible == TRUE, paste(basename(file), spec_id)] } else NULL
@@ -44,7 +48,8 @@ PLAUS <- if (SET == "plausible") { v <- fread(VAL); v[plausible == TRUE, paste(b
 one_cell <- function(spec, R, key, arm) {
   t0 <- proc.time()[[3]]
   r <- tryCatch({
-    E <- s2_spec_edges(arm, spec, EDIR); D <- s1_add_tie(s1_prepare(dump, key, R), E, dump$roles); X <- s2_prepare(B, key, R, E, with_c = DESIGN == "C")
+    E <- s2_spec_edges(arm, spec, EDIR); D0 <- s1_prepare(dump, key, R); if (identical(dump$variant, "lead1n")) D0 <- s1_tie_rule(D0, TIE, key, R, PVT, dump$roles, TIE_SEED)
+    D <- s1_add_tie(D0, E, dump$roles); X <- s2_prepare(B, key, R, E, with_c = DESIGN == "C")
     nd <- 0L; if (length(DROPD)) { nd <- X[as.character(dispnum) %in% DROPD, uniqueN(dispnum)]; X <- X[!as.character(dispnum) %in% DROPD] }
     nc <- 0L; if (DESIGN == "C") { nc <- X[!(is.finite(cO_dM) & is.finite(cO_dR)), uniqueN(dispnum)]; X <- X[is.finite(cO_dM) & is.finite(cO_dR)] }
     o <- joint_fe_cell(D, dump, X, B$TS, design = if (DESIGN == "C") S2_DESIGN_C else S2_REF_DESIGN, s2alone = S2ALONE)

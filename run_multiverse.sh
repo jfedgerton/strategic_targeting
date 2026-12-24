@@ -40,7 +40,7 @@ fresh() { [ -s "$1.stamp" ] && [ "$(cat "$1.stamp")" = "$2" ]; }
 stamp() { echo "$2" > "$1.stamp.tmp" && mv "$1.stamp.tmp" "$1.stamp"; }
 wtag() { [ "$1" -gt 0 ] && echo "_w${1}d" || echo ""; }
 [ -e $O/.created_by_run_all ] || die "$O is not a run_all.sh output folder"
-for M in $MODELS; do case $M in A|B|C|A_dispwt|B_dispwt|C_dispwt|A_dropcoal|B_dropcoal|C_dropcoal|A_lead1|A_leadonly|A_leadentry) ;; *) die "unknown model $M";; esac; done
+for M in $MODELS; do case $M in A|B|C|A_dispwt|B_dispwt|C_dispwt|A_dropcoal|B_dropcoal|C_dropcoal|A_lead1|A_leadonly|A_leadentry|A_lead1n|A_lead1n_avg|A_lead1n_rand) ;; *) die "unknown model $M";; esac; done
 POSD=$O/positions
 ALLPOS=$(ls "$POSD"/positions_*.rds 2>/dev/null | grep -v positions_cmp | paste -sd, - || true)
 ## MV_POS (mechanics checks only): restrict to the listed positions files, e.g. MV_POS="positions_core_BOOKraw_ptadesta.rds,positions_core_Graw.rds"
@@ -51,25 +51,25 @@ ls "$POSD"/positions_core_G*.rds > /dev/null 2>&1 || die "grid positions missing
 say "model multiverse | commit $(git rev-parse --short HEAD) | out $MV | models $MODELS | windows $MVW | positions files $(echo $ALLPOS | tr ',' '\n' | wc -l | tr -d ' ') | cores $CORES"
 
 base_dump() { echo $O/dumps/long_init_bon$(wtag $1)_relyear_$2.rds; }
-model_dump() { local M=$1 W=$2 SM=$3; case $M in A) base_dump $W $SM;; C) echo $MV/dumps/pool$(wtag $W)_$SM.rds;; A_dispwt) echo $MV/dumps/dispwt$(wtag $W)_$SM.rds;; A_dropcoal) echo $MV/dumps/dropcoal6$(wtag $W)_$SM.rds;; C_dispwt) echo $MV/dumps/dispwt_pool$(wtag $W)_$SM.rds;; C_dropcoal) echo $MV/dumps/dropcoal6_pool$(wtag $W)_$SM.rds;; B) echo $MV/dumps/count$(wtag $W)_$SM.rds;; B_dispwt) echo $MV/dumps/dispwt_count$(wtag $W)_$SM.rds;; B_dropcoal) echo $MV/dumps/dropcoal6_count$(wtag $W)_$SM.rds;; A_lead1) echo $MV/dumps/lead1$(wtag $W)_$SM.rds;; A_leadonly) echo $MV/dumps/leadonly$(wtag $W)_$SM.rds;; A_leadentry) echo $MV/dumps/leadentry$(wtag $W)_$SM.rds;; esac; }
+model_dump() { local M=$1 W=$2 SM=$3; case $M in A) base_dump $W $SM;; C) echo $MV/dumps/pool$(wtag $W)_$SM.rds;; A_dispwt) echo $MV/dumps/dispwt$(wtag $W)_$SM.rds;; A_dropcoal) echo $MV/dumps/dropcoal6$(wtag $W)_$SM.rds;; C_dispwt) echo $MV/dumps/dispwt_pool$(wtag $W)_$SM.rds;; C_dropcoal) echo $MV/dumps/dropcoal6_pool$(wtag $W)_$SM.rds;; B) echo $MV/dumps/count$(wtag $W)_$SM.rds;; B_dispwt) echo $MV/dumps/dispwt_count$(wtag $W)_$SM.rds;; B_dropcoal) echo $MV/dumps/dropcoal6_count$(wtag $W)_$SM.rds;; A_lead1) echo $MV/dumps/lead1$(wtag $W)_$SM.rds;; A_leadonly) echo $MV/dumps/leadonly$(wtag $W)_$SM.rds;; A_leadentry) echo $MV/dumps/leadentry$(wtag $W)_$SM.rds;; A_lead1n|A_lead1n_avg|A_lead1n_rand) echo $MV/dumps/lead1n$(wtag $W)_$SM.rds;; esac; }
 
 ## ---- 1. variant dumps ----
 if has 1; then
   for W in $MVW; do for SM in fmid mid; do
     BD=$(base_dump $W $SM); [ -s $BD ] || die "missing stage-1 dump $BD"
     ## A-side frames first (C_* models pool them), so the order below matters
-    for M in A_dispwt A_dropcoal B C B_dispwt C_dispwt B_dropcoal C_dropcoal A_lead1 A_leadonly A_leadentry; do
-      [[ " $MODELS " == *" $M "* ]] || { [[ $M == A_* ]] && [[ " $MODELS " == *" C_${M#A_} "* || " $MODELS " == *" B_${M#A_} "* ]]; } || continue
+    for M in A_dispwt A_dropcoal B C B_dispwt C_dispwt B_dropcoal C_dropcoal A_lead1 A_leadonly A_leadentry A_lead1n; do
+      [[ " $MODELS " == *" $M "* ]] || { [[ $M == A_* ]] && [[ " $MODELS " == *" C_${M#A_} "* || " $MODELS " == *" B_${M#A_} "* ]]; } || { [ $M = A_lead1n ] && [[ " $MODELS " == *" A_lead1n_"* ]]; } || continue
       F=$(model_dump $M $W $SM); SRC=$BD
       case $M in C) ARGS="--variant=pool";; A_dispwt) ARGS="--variant=dispwt";; A_dropcoal) ARGS="--variant=dropcoal --n=6";;
                  C_dispwt) SRC=$(model_dump A_dispwt $W $SM); ARGS="--variant=pool";; C_dropcoal) SRC=$(model_dump A_dropcoal $W $SM); ARGS="--variant=pool";;
                  B) ARGS="--variant=count";; B_dispwt) SRC=$(model_dump A_dispwt $W $SM); ARGS="--variant=count";; B_dropcoal) SRC=$(model_dump A_dropcoal $W $SM); ARGS="--variant=count";;
-                 A_lead1) ARGS="--variant=lead1";; A_leadonly) ARGS="--variant=leadonly";;
+                 A_lead1) ARGS="--variant=lead1";; A_leadonly) ARGS="--variant=leadonly";; A_lead1n) ARGS="--variant=lead1n";;
                  A_leadentry) CLF=$S2/builds/w${W}_${SM}/s2_classification_w0_6.rds; [ -s $CLF ] || die "missing $CLF (run_stage2.sh step 2)"; ARGS="--variant=leadentry --classification=$CLF --window=$W";; esac
       [ -s $SRC ] || die "missing source dump $SRC for $M"
       ST="$(h R/06_make_variants.R) $(h $SRC) $ARGS"; [ $M = A_leadentry ] && ST="$ST $(h $CLF)"
       { [ -s $F ] && fresh $F "$ST"; } && continue
-      runR "pool:|dispwt:|dropcoal:|count:|wrote|Error" R/06_make_variants.R $SRC $F $ARGS || die "variant dump $M w$W $SM failed"
+      runR "pool:|dispwt:|dropcoal:|count:|lead1n:|wrote|Error" R/06_make_variants.R $SRC $F $ARGS || die "variant dump $M w$W $SM failed"
       stamp $F "$ST"
     done
   done; done
@@ -86,11 +86,18 @@ if has 2; then
     ## stage 2 alone is fitted only where the stage-2 rows or design differ (PI 2026-12-19): A, C, A_dropcoal, C_dropcoal. B* and *_dispwt change
     ## stage 1 only, so their stage-2-alone fit would repeat A's (or C's, or the dropcoal frame's) exactly.
     S2A=0; case $M in A|C|A_dropcoal|C_dropcoal) S2A=1;; esac
-    SPECARG=""; [[ $M == *_* && $M != A_lead1 ]] && SPECARG="--specs=$NAMED"   # A_lead1 (MAIN stage 1) sweeps every measure
-    runR "measures|census|S2_SWEEP_DONE|S2_SWEEP_GAPS|Error" R/s2_05_sweep.R --build=$BLD --dump=$DP --edges_dir=$S2/edges --out=$MV/sweep/${M}/w${W}_${SM} \
-      --positions=$ALLPOS --design=$DES --s2alone=$S2A --cores=$CORES --max_cells=$MAXC $SPECARG && rc=0 || rc=$?
-    if [ $rc -eq 3 ]; then say "WARNING: $M w$W $SM finished with gaps (rerun to retry)"; GAPS="$GAPS ${M}_w${W}_${SM}"; elif [ $rc -ne 0 ]; then die "sweep $M w$W $SM failed (exit $rc)"; fi
-    say "  sweep $M w$W $SM done"
+    SPECARG=""; [[ $M == *_* && $M != A_lead1 && $M != A_lead1n ]] && SPECARG="--specs=$NAMED"   # A_lead1 / A_lead1n (MAIN stage 1) sweep every measure
+    ## PI 2026-12-23 co-starter tie rules on the lead1n frame: A_lead1n = each (main), A_lead1n_avg = co-starter average, A_lead1n_rand = one
+    ## co-starter drawn per dispute, MV_TIE_SEEDS draws (default 123-132), each its own sweep folder
+    TIES="none"; case $M in A_lead1n) TIES="each";; A_lead1n_avg) TIES="avg";; A_lead1n_rand) TIES=$(for s_ in ${MV_TIE_SEEDS:-$(seq 123 132)}; do printf "rand:%s " $s_; done);; esac
+    for TS_ in $TIES; do
+      TIEARG=""; OUTM=$M
+      case $TS_ in none) ;; each) TIEARG="--tie=each";; avg) TIEARG="--tie=avg";; rand:*) TIEARG="--tie=rand --tie_seed=${TS_#rand:}"; OUTM=${M}_s${TS_#rand:};; esac
+      runR "measures|census|S2_SWEEP_DONE|S2_SWEEP_GAPS|Error" R/s2_05_sweep.R --build=$BLD --dump=$DP --edges_dir=$S2/edges --out=$MV/sweep/${OUTM}/w${W}_${SM} \
+        --positions=$ALLPOS --design=$DES --s2alone=$S2A --cores=$CORES --max_cells=$MAXC $SPECARG $TIEARG && rc=0 || rc=$?
+      if [ $rc -eq 3 ]; then say "WARNING: $OUTM w$W $SM finished with gaps (rerun to retry)"; GAPS="$GAPS ${OUTM}_w${W}_${SM}"; elif [ $rc -ne 0 ]; then die "sweep $OUTM w$W $SM failed (exit $rc)"; fi
+      say "  sweep $OUTM w$W $SM done"
+    done
   done; done; done
   say "2 sweeps done"
 fi
@@ -105,10 +112,11 @@ fi
 ## ---- 4. A_lead1_2way: two-way anticipation loop, named measures (PI 2026-12-23) ----
 if has 4; then
   [ -s $O/layers_dy.rds ] || die "step 4: missing $O/layers_dy.rds (run_all.sh)"
-  TWD=$MV/twoway; mkdir -p $TWD; PAR="${MV_TW_PAR:-4}"; TWFAIL=""
-  tw_cell() { local W=$1 SM=$2 SP=$3 TAG=$4; local DP; DP=$(model_dump A_lead1 $W $SM); local BD=$S2/builds/w${W}_${SM} OD=$TWD/${TAG}_w${W}_${SM}
+  TWF="${MV_TW_FRAME:-A_lead1n}"; [[ $TWF == A_lead1 || $TWF == A_lead1n ]] || die "MV_TW_FRAME must be A_lead1 or A_lead1n"   # PI 2026-12-23: lead1n is the main frame
+  TWD=$MV/twoway; [ $TWF = A_lead1n ] && TWD=$MV/twoway_lead1n; mkdir -p $TWD; PAR="${MV_TW_PAR:-4}"; TWFAIL=""
+  tw_cell() { local W=$1 SM=$2 SP=$3 TAG=$4; local DP; DP=$(model_dump $TWF $W $SM); local BD=$S2/builds/w${W}_${SM} OD=$TWD/${TAG}_w${W}_${SM}
     local B0=${SP%%|*}; local PF; if [[ $B0 == G* ]]; then PF=$POSD/positions_core_${B0%%_*}.rds; else PF=$POSD/positions_core_${B0}.rds; fi
-    [ -s $DP ] || { echo "missing dump $DP (step 1, A_lead1)" > $OD.err; return 1; }; [ -s $BD/s2_meta.rds ] || { echo "missing build $BD" > $OD.err; return 1; }
+    [ -s $DP ] || { echo "missing dump $DP (step 1, $TWF)" > $OD.err; return 1; }; [ -s $BD/s2_meta.rds ] || { echo "missing build $BD" > $OD.err; return 1; }
     [ -s $PF ] || { echo "missing positions $PF" > $OD.err; return 1; }
     local EFL=$S2/edges/edges_book_raw.rds; [[ $B0 == G* ]] && EFL=$S2/edges/grid_layers.rds   # audit A-05: the spec's edge file and every lib file
     local S="$(h R/s2_monthly_main.R) $(for f in R/lib/s2_cf.R R/lib/s2.R R/lib/s2_fit.R R/lib/s2_cell.R R/lib/sry.R R/lib/grid.R; do h $f; done) $(h $EFL) $(h $DP) $(h $PF) $(h $O/layers_dy.rds) $(for f in $BD/*.rds; do h $f; done) $SP"
@@ -126,8 +134,8 @@ if has 4; then
   runR "TWOWAY_SUMMARY|Error" -e 'library(data.table); d <- commandArgs(TRUE)[1]; fs <- Sys.glob(file.path(d, "*_w*_*", "monthly_main_point.csv")); fs <- fs[file.exists(paste0(dirname(fs), ".ok"))]
     X <- rbindlist(lapply(fs, function(f) { m <- regmatches(basename(dirname(f)), regexec("^(main|hyper)_w([0-9])_(fmid|mid)$", basename(dirname(f))))[[1]]
       cbind(fread(f)[grepl("^TW:S1|^S1NF.coal-bil|^TW:[ABO]:(bbar|mean_tie)", quantity)], measure = m[2], window = as.integer(m[3]), sample = m[4]) }))
-    fwrite(X, file.path(d, "..", "summary", "twoway_named.csv")); cat("TWOWAY_SUMMARY", length(fs), "cells\n")' $TWD || die "two-way summary failed"
+    fwrite(X, file.path(d, "..", "summary", paste0(basename(d), "_named.csv"))); cat("TWOWAY_SUMMARY", length(fs), "cells\n")' $TWD || die "two-way summary failed"
   [ -n "$TWFAIL" ] && GAPS="$GAPS twoway:$TWFAIL"
-  say "4 A_lead1_2way done ($TWD; summary $MV/summary/twoway_named.csv)"
+  say "4 ${TWF}_2way done ($TWD; summary $MV/summary/$(basename $TWD)_named.csv)"
 fi
 [ -z "$GAPS" ] && say "MULTIVERSE_DONE" || { say "MULTIVERSE_DONE_WITH_GAPS:$GAPS (rerun the same command to retry)"; exit 3; }

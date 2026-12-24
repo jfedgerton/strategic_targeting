@@ -288,6 +288,25 @@ tie_opp_terms <- function(design) vapply(c("A", "B", "O"), function(al) { t <- g
 ## fit_mnl drops it. Same rule as R/s2_monthly_main.R (mk_bbar) and the counterfactual design (R/lib/s2_cf.R).
 bbar_table <- function(TS, b) { z <- TS[, .(dispnum, b = b[as.character(ccode)])][, .(bbar = mean(b, na.rm = TRUE)), by = dispnum]
   z[, bbar_none := as.integer(!is.finite(bbar))][bbar_none == 1L, bbar := 0]; stopifnot(!anyNA(z$bbar)); z }
+## ---- surface tests for sweep cells (PI 2026-12-23: "the surfaces differ" is the claim the multiverse must test). Wald rows carry est = chi2,
+## se = df (stage "S1NFW" / "S2W"); interaction rows are ordinary estimates. Stage 1: s1_f45 on the between-target fit (int and both Wald tests,
+## by role and coal - bil). Stage 2, per option (A, B, O): blocks relational (dR, dR2, dMR), material (dM, dM2), curvature (dM2, dR2, dMR),
+## interaction (dMR), whole (all five); and B - A on the whole surface, the curvature and the interaction.
+S2_BLOCKS <- list(relational = c("dR", "dR2", "dMR"), material = c("dM", "dM2"), curvature = c("dM2", "dR2", "dMR"), interaction = "dMR", whole = c("dM", "dM2", "dR", "dR2", "dMR"))
+s2_surface_tests <- function(f, stage = "S2W") { b <- f$b; V <- f$V; out <- list()
+  wald <- function(A) { d <- drop(A %*% b); S <- A %*% V %*% t(A); drop(t(d) %*% MASS::ginv(S) %*% d) }
+  mkA <- function(pos, neg = NULL, terms) { A <- matrix(0, length(terms), length(b), dimnames = list(terms, names(b)))
+    for (t_ in terms) { A[t_, pos[t_]] <- 1; if (!is.null(neg)) A[t_, neg[t_]] <- -1 }; A }
+  tn <- function(al) setNames(paste0(al, ":", SURF_TERMS[[al]], S2_BLOCKS$whole), S2_BLOCKS$whole)
+  for (al in names(SURF_TERMS)) { tt <- tn(al); if (!all(tt %in% names(b))) next
+    for (bn in names(S2_BLOCKS)) out[[length(out) + 1L]] <- data.table(stage = stage, alt = al, axis = bn, gap = NA_real_, est = wald(mkA(tt, NULL, S2_BLOCKS[[bn]])), se = length(S2_BLOCKS[[bn]])) }
+  tA <- tn("A"); tB <- tn("B")
+  if (all(c(tA, tB) %in% names(b))) {
+    for (bn in c("whole", "curvature", "interaction")) out[[length(out) + 1L]] <- data.table(stage = stage, alt = "B-A", axis = bn, gap = NA_real_, est = wald(mkA(tB, tA, S2_BLOCKS[[bn]])), se = length(S2_BLOCKS[[bn]]))
+    a <- setNames(numeric(length(b)), names(b)); a[tB["dMR"]] <- 1; a[tA["dMR"]] <- -1
+    out[[length(out) + 1L]] <- data.table(stage = "S2", alt = "B-A", axis = "int", gap = NA_real_, est = sum(a * b), se = sqrt(max(drop(t(a) %*% V %*% a), 0))) }
+  for (al in names(SURF_TERMS)) { t_ <- tn(al)["dMR"]; if (t_ %in% names(b)) out[[length(out) + 1L]] <- data.table(stage = "S2", alt = al, axis = "int", gap = NA_real_, est = b[[t_]], se = sqrt(V[t_, t_])) }
+  rbindlist(out) }
 joint_fe_cell <- function(D, dump, X, TS, design = S2_REF_DESIGN, fill_b = FALSE, s1t = NULL, lean = FALSE, s2alone = FALSE) {   # s2alone (PI 2026-12-19): skip the stage-2-alone fit where it would repeat another model's (same stage-2 rows and design)   # fill_b: robustness, targets without a repeat-target FE get b = 0 (the mean)
   ch <- D[chosen == 1L]; NCH0 <- sort(table(ch$c2), decreasing = TRUE); REP <- names(NCH0)[NCH0 >= 2]
   s1 <- if (is.null(s1t)) s1_fit_fe(D, dump, names(NCH0)) else s1_fit_fe(D, dump, names(NCH0), terms = s1t); b1 <- coef(s1$m); keep <- !grepl("^tfe", names(b1)); V1 <- s1_vc2w(s1$m, s1$dd)
@@ -298,6 +317,7 @@ joint_fe_cell <- function(D, dump, X, TS, design = S2_REF_DESIGN, fill_b = FALSE
   X1 <- merge(X, bb, by = "dispnum")
   F_t <- fit_mnl(X1, lapply(design, function(v) c(v, "bbar", "bbar_none")), "cell")
   sc <- rbind(surf_contrasts(F_t), surf_diag(F_t))[, .(stage = "S2", alt, axis, gap, est, se)]
+  sc <- rbind(sc, s2_surface_tests(F_t))   # PI 2026-12-23: per-option blocks, B - A tests, interaction rows
   th <- data.table(stage = "S2", alt = c("A", "B", "O"), axis = "theta", gap = NA_real_, est = F_t$b[c("A:bbar", "B:bbar", "O:bbar")], se = sqrt(diag(F_t$V))[c("A:bbar", "B:bbar", "O:bbar")])
   tq <- tie_terms(design)   # the design's tie term per option (own-side tie; opposing-side ties come from tie_opp_terms)
   tie <- data.table(stage = "S2", alt = c("A", "B", "O"), axis = "tie_sum", gap = NA_real_, est = unname(F_t$b[tq]), se = unname(sqrt(diag(F_t$V))[tq]))
@@ -306,7 +326,10 @@ joint_fe_cell <- function(D, dump, X, TS, design = S2_REF_DESIGN, fill_b = FALSE
   nf <- NULL; TT <- paste0("tie_", dump$roles); nft <- NULL
   if (!lean) { mN <- s1_fit_nofe(D, dump); kN <- names(coef(mN)) %in% s1_terms(dump)
     VN <- s1_vc3w(mN, D)[kN, kN]; nf <- s1_contrasts(coef(mN)[kN], VN, dump$roles)[, stage := "S1NF"]   # between targets (main stage-1 comparison)
-    nfd <- s1_diff_contrasts(coef(mN)[kN], VN, dump$roles); if (!is.null(nfd)) nf <- rbind(nf, nfd[, stage := "S1NF"]) }
+    nfd <- s1_diff_contrasts(coef(mN)[kN], VN, dump$roles); if (!is.null(nfd)) nf <- rbind(nf, nfd[, stage := "S1NF"])
+    if (all(paste0("dMR_", dump$roles) %in% names(coef(mN)))) {   # PI 2026-12-23: interaction and joint surface tests (s1_f45); Wald rows est = chi2, se = df
+      f45 <- s1_f45(coef(mN)[kN], VN, dump$roles)
+      nf <- rbind(nf, f45[axis == "int"][, stage := "S1NF"], f45[axis %in% c("W_curv", "W_surf")][, stage := "S1NFW"]) } }
   if (!lean && all(TT %in% names(D))) {   # robustness: between targets + the initiator-target composite tie
     mT <- s1_fit_nofe(D, dump, TT); VT <- s1_vc3w(mT, D); kT <- names(coef(mT)) %in% s1_terms(dump)
     nft <- rbind(s1_contrasts(coef(mT)[kT], VT[kT, kT], dump$roles)[, stage := "S1NFT"],
