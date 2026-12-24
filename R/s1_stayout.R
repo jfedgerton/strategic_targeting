@@ -15,7 +15,7 @@
 ##   Writes s1_stayout_boot_draws.csv (every draw's s1_f45 rows, status) and s1_stayout_boot.csv (percentile 95% intervals; share of draws with the
 ##   point estimate's sign; for the Wald rows, the share of draws with p < .05). Count vectors are drawn up front, so results do not depend on --cores.
 ## Usage: Rscript R/s1_stayout.R --dump=<lead1n dump> --positions=<positions rds> --spec=<measure> --build=<stage-2 build (capability shares)>
-##          --dyads=<DY.rds> --out=<folder> [--none_rate=0.25] [--seed=123] [--B=0] [--boot_seed=123] [--cores=1]
+##          --dyads=<DY.rds> --out=<folder> [--none_rate=0.25] [--seed=123] [--tie=each] [--tie_seed=123] [--B=0] [--boot_seed=123] [--cores=1]
 suppressPackageStartupMessages({ library(data.table); library(survival) })
 this_file <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[1]); RD <- dirname(normalizePath(this_file))
 for (f in c("s2.R", "s2_fit.R", "sry.R", "s2_cell.R")) source(file.path(RD, "lib", f))
@@ -23,6 +23,7 @@ args <- commandArgs(trailingOnly = TRUE)
 opt <- function(name, default = NULL) { a <- grep(paste0("^--", name, "="), args, value = TRUE); if (length(a)) sub(paste0("^--", name, "="), "", a) else default }
 DUMPF <- opt("dump"); POSF <- opt("positions"); SPEC <- opt("spec"); BUILD <- opt("build"); DYF <- opt("dyads"); OUT <- opt("out")
 RATE <- as.numeric(opt("none_rate", "0.25")); SEED <- as.integer(opt("seed", "123"))
+TIE <- opt("tie", "each"); TIE_SEED <- as.integer(opt("tie_seed", "123"))   # PI 2026-12-23: co-starter tie rule; avg has no single initiator state, so not here
 NB <- as.integer(opt("B", "0")); BSEED <- as.integer(opt("boot_seed", "123")); CORES <- as.integer(opt("cores", "1")); stopifnot(NB >= 0L, CORES >= 1L)
 stopifnot(!is.null(DUMPF), !is.null(POSF), !is.null(SPEC), !is.null(BUILD), !is.null(DYF), !is.null(OUT), RATE > 0, RATE <= 1)
 dir.create(OUT, showWarnings = FALSE, recursive = TRUE)
@@ -34,11 +35,14 @@ pz <- readRDS(POSF); key <- as.data.table(pz$key); stopifnot(SPEC %in% colnames(
 B <- s2_base(BUILD); PV <- as.data.table(B$SI$PV)[, .(ccode, year, M)]
 DY <- as.data.table(readRDS(DYF)$DY); stopifnot(all(DY$ty == DY$yr - 1L), !anyDuplicated(DY[, .(c1, c2, yr)]))
 D0 <- s1_prepare(dump, key, R)
+stopifnot(TIE %in% setdiff(TIE_RULES, "avg"), TIE == "each" || dump$variant == "lead1n")
+D0 <- s1_tie_rule(D0, TIE, key, R, PV, dump$roles, TIE_SEED)
 pk <- paste(PV$ccode, PV$year); kk <- paste(key$ccode, key$year)
 Mof <- function(c, y) PV$M[match(paste(c, y), pk)]; Rof <- function(c, y) R[match(paste(c, y), kk)]
 sMv <- D0[abs(dM) > 0.05, (Mof(c1, yr - 1L) - Mof(c2, yr - 1L)) / dM]; S_M <- median(sMv); stopifnot(max(abs(sMv - S_M)) < 1e-6)
 sc <- tapply(R, key$year, s2_gap_scale)
 CH <- unique(D0[chosen == 1L, .(ev_id, c1, c2, yr, type, w, disp)]); stopifnot(!anyDuplicated(CH$ev_id))
+say("tie rule %s%s", TIE, if (TIE == "rand") sprintf(" (seed %d)", TIE_SEED) else "")
 say("main frame %s: %d initiation decisions (%d coalition); S_M %.4f", basename(DUMPF), nrow(CH), CH[type == 1L, .N], S_M)
 
 ## ---- 2. dyad-year rows with gaps and controls --------------------------------------------------------------------------------------------
