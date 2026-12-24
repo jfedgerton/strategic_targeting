@@ -30,10 +30,10 @@
 ##          [--costart_weight=1n|unit] [--drop_disp=31] [--controls=full|none] [--export=<rds> [--export_k=20]] [--B=0] [--boot_seed=123] [--cores=1]
 suppressPackageStartupMessages({ library(data.table); library(survival) })
 this_file <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[1]); RD <- dirname(normalizePath(this_file))
-for (f in c("s2.R", "s2_fit.R", "sry.R", "s2_cell.R")) source(file.path(RD, "lib", f))
+for (f in c("s2.R", "s2_fit.R", "sry.R", "s2_cell.R", "s2_pairwise.R")) source(file.path(RD, "lib", f))
 args <- commandArgs(trailingOnly = TRUE)
 opt <- function(name, default = NULL) { a <- grep(paste0("^--", name, "="), args, value = TRUE); if (length(a)) sub(paste0("^--", name, "="), "", a) else default }
-known <- c("dump", "positions", "spec", "build", "dyads", "out", "exclude_dump", "export", "export_k", "none_rate", "seed", "tie", "tie_seed", "costart_weight", "drop_disp", "controls", "gaps", "rivalry", "B", "boot_seed", "cores")
+known <- c("dump", "positions", "spec", "build", "dyads", "out", "exclude_dump", "export", "export_k", "none_rate", "seed", "tie", "tie_seed", "costart_weight", "drop_disp", "controls", "gaps", "rivalry", "B", "boot_seed", "cores", "infl")
 fl <- sub("^--([A-Za-z0-9_]+)=.*$", "\\1", args); if (any(!fl %in% known) || anyDuplicated(fl)) stop("unknown or duplicated option: ", paste(fl, collapse = " "))
 DUMPF <- opt("dump"); POSF <- opt("positions"); SPEC <- opt("spec"); BUILD <- opt("build"); DYF <- opt("dyads"); OUT <- opt("out"); EXF <- opt("exclude_dump"); EXPF <- opt("export"); EXK <- as.integer(opt("export_k", "20"))
 RATE <- as.numeric(opt("none_rate", "0.25")); SEED <- as.integer(opt("seed", "123"))
@@ -160,6 +160,7 @@ fwrite(cbind(data.table(term = names(b), est = b, se = sqrt(pmax(diag(vv$V3), 0)
                         note = fifelse(grepl("^k_", names(b)), k_note, "")), OPTS), file.path(OUT, "s1_stayout_coef.csv"))
 fwrite(as.data.table(vv$V3, keep.rownames = "term"), file.path(OUT, "s1_stayout_vcov.csv"))
 fwrite(as.data.table(vv$VD, keep.rownames = "term"), file.path(OUT, "s1_stayout_vcov_disp.csv"))
+if (opt("infl", "0") == "1") saveRDS(list(I = s1_infl(m, X$clus), b = b, V3 = vv$V3), file.path(OUT, "s1_stayout_influence.rds"))   # PI 2026-12-24 (paper roles plan): influence by dispute / no-war stratum, for cross-stage tests
 TYP <- SY[, .(Mi = median(Mi), Rz = 0, maj_i = 0, dem_i = 0, mid_any = 0, lnsys = median(lnsys))]; fwrite(TYP, file.path(OUT, "s1_stayout_typical.csv"))
 f45 <- function(bb, V3, VD, VT) { r3 <- s1_f45_p(s1_f45(bb[SURF], V3[SURF, SURF], dump$roles)); rd <- s1_f45_p(s1_f45(bb[SURF], VD[SURF, SURF], dump$roles))
   rt <- s1_f45_p(s1_f45(bb[SURF], VT[SURF, SURF], dump$roles))

@@ -81,7 +81,25 @@ f45_wald <- function(F, tag, pre = "") F$r[axis %in% c("W_curv", "W_surf"), .(qu
 ## cell fits this same stage 2; the code moved there unchanged and was checked to reproduce this script's point fit exactly) -----------------
 MD <- s2_monthly_design(B, X, E, same_measure = SAME_M)
 if (SAME_M) say("monthly ties recomputed from the spec's edges equal the build's (build's own measure)") else say("monthly ties recomputed from the edges of %s (not the build's measure)", SPEC)
+## PI 2026-12-24 (paper roles plan, appendix): --goal_shift=terr adds a territorial-war shift to every joiner surface: terr_war = 1 when the
+## dispute's stage-1 originators made a territorial revisionist claim (GML 2.2.1 via peacesciencer gml_dirdisp; unmatched disputes 0).
+## The goal is coded after the fact; descriptive appendix fit, point estimate only.
+GOAL <- opt("goal_shift", "none"); stopifnot(GOAL %in% c("none", "terr"))
+if (GOAL == "terr") { stopifnot(NB == 0L, TWOWAY == 0L)
+  g <- as.data.table(peacesciencer::gml_dirdisp)
+  GP <- unique(rbind(g[, .(dispnum, ccode = ccode1, rev = revstate1, rt = revtype11)], g[, .(dispnum, ccode = ccode2, rev = revstate2, rt = revtype21)]))
+  GP <- GP[, .(terr = as.integer(any(rev == 1 & rt == 1, na.rm = TRUE))), by = .(dispnum, ccode)]
+  OR <- unique(D[chosen == 1L, .(dispnum = disp, ccode = c1)])
+  TW <- merge(OR, GP, by = c("dispnum", "ccode"), all.x = TRUE)[, .(terr_war = as.integer(any(terr == 1L, na.rm = TRUE))), by = dispnum]
+  MD$M <- merge(MD$M, TW, by = "dispnum", all.x = TRUE); MD$M[is.na(terr_war), terr_war := 0L]
+  for (v in c("dM", "dM2", "dR", "dR2", "dMR")) for (sd in c("sA_", "sB_")) MD$M[, paste0(sd, v, "_terr") := get(paste0(sd, v)) * terr_war]
+  MD$DSN$A <- c(MD$DSN$A, paste0("sA_", c("dM", "dM2", "dR", "dR2", "dMR"), "_terr")); MD$DSN$O <- c(MD$DSN$O, paste0("sA_", c("dM", "dM2", "dR", "dR2", "dMR"), "_terr"))
+  MD$DSN$B <- c(MD$DSN$B, paste0("sB_", c("dM", "dM2", "dR", "dR2", "dMR"), "_terr"))
+  say("goal shift: territorial wars %d of %d disputes; joiner choices in territorial wars A %d B %d O %d", TW[terr_war == 1L, .N], uniqueN(MD$M$dispnum),
+      MD$M[y == "A" & terr_war == 1L, .N], MD$M[y == "B" & terr_war == 1L, .N], MD$M[y == "orig" & terr_war == 1L, .N]) }
 M <- MD$M; DSN <- MD$DSN; n_zero <- MD$n_zero
+if (opt("save_design", "0") == "1") { need <- c("y", "avail_A", "avail_B", "avail_orig", "likely", "sA_dM", "sA_dR", "sB_dM", "sB_dR"); stopifnot(all(need %in% names(M)))   # PI 2026-12-24 (paper roles plan): realized joiner positions
+  saveRDS(list(M = M[, .(dispnum, ccode, m, y, avail_A, avail_B, avail_orig, likely, dM_kB = sA_dM, dR_kB = sA_dR, dM_kA = sB_dM, dR_kA = sB_dR)], sM = B$SI$sM), file.path(OUT, "s2_design_gaps.rds")) }   # sA_ = gaps to side B (fought by A and O joiners), sB_ = gaps to side A
 say("monthly rows %d (dropped %d with an empty side capability sum); outcomes %s; disputes %d", nrow(M), n_zero, paste(names(table(M$y)), table(M$y), collapse = " "), uniqueN(M$dispnum))
 
 ## ---- 3. one fit (point or a bootstrap draw): stage 1 between targets, theta, monthly stage 2 ------------------------------------------
@@ -189,6 +207,7 @@ if (TWOWAY == 1L) {
 PW1 <- s1_pairs(P0$b1k, P0$V1, ROLES, map = TRUE); PW2 <- s2_pairs(P0$f2, map = TRUE); PWX <- pairs_cross(P0$m1, P0$D1, P0$f2, ROLES, map = TRUE)
 PWT <- rbind(PW1$tests, PW2$tests, PWX$tests); PWT[, p := fifelse(grepl("PW$", stage), pchisq(est, se, lower.tail = FALSE), fifelse(grepl("P$", stage) & is.finite(se), 2 * pnorm(-abs(est / se)), NA_real_))]
 fwrite(PWT, file.path(OUT, "pairwise_tests.csv")); fwrite(rbind(PW1$map, PW2$map, PWX$map), file.path(OUT, "pairwise_maps.csv")); saveRDS(PWX$bv, file.path(OUT, "pairwise_cross_inputs.rds"))   # surfaces and stacked V of each cross pair
+saveRDS(list(I = s2_infl(P0$f2), b = P0$f2$b, V = P0$f2$V), file.path(OUT, "s2_influence.rds"))   # PI 2026-12-24 (paper roles plan): stage-2 dispute-level influence, for cross-stage tests against the staying-out stage 1
 say("pairwise: %s | cross-stage shape tests: %s (max |stacked cross-covariance| %.2g)",
     paste(PWT[stage %in% c("S1PW", "S2PW") & axis == "whole", sprintf("%s whole chi2 %.1f p %.3f", alt, est, p)], collapse = "; "),
     paste(PWT[stage == "XSPW", sprintf("%s %.1f p %.3f", alt, est, p)], collapse = "; "), PWX$V12_max)
