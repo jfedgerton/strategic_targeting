@@ -32,15 +32,18 @@ rm -rf output_v5/multiverse/sweep/A_lead1n output_v5/multiverse/sweep/A_lead1n_o
 
 ## 3. Full run of the decision grid (resumable, so rerun the same command after a stop)
 ```
-OUT=output_v5 MV_STEPS="1 2 4 5 3" MV_MODELS="A_lead1n A_lead1n_dec A_lead1n_one" MV_SO_PAR=12 bash run_multiverse.sh
+OUT=output_v5 MV_STEPS="1 2 4 5 3" MV_MODELS="A_lead1n A_lead1n_dec A_lead1n_one A_leadseq" MV_SO_PAR=12 bash run_multiverse.sh
 ```
-- **Step 1** builds the lead1n dumps.
+- **Step 1** builds the lead1n dumps and the `leadseq` dumps. In `leadseq`, every COW originator is a decision, weighted 1/(states already on the side + states entering that month).
 - **Step 2** runs the between-target model:
   - main tier `A_lead1n` on all measures;
   - decision tier `A_lead1n_t-<tie>_w-<weight>` on the named measures (13 configurations);
-  - one-at-a-time `A_lead1n_o-drop31` and `A_lead1n_o-ctrlnone`.
+  - one-at-a-time `A_lead1n_o-drop31` and `A_lead1n_o-ctrlnone`;
+  - the sequential entry frame `A_leadseq` (named measures).
+
+  The main tier and the drop-31 cells also fit stage 2 alone (stages `S2ALONE` and `S2ALONEW`).
 - **Step 4** runs the two-way loop on lead1n (`twoway_lead1n/`).
-- **Step 5** runs the staying-out model: the main tier on all measures, 11 decision configurations and 4 one-at-a-time changes on the named measures.
+- **Step 5** runs the staying-out model: the main tier on all measures, 12 decision configurations (including `leadseq`) and 4 one-at-a-time changes on the named measures. The staying-out model shares stage 2 with the between-target cells.
 - **Step 3**, the consistency summary, runs last and writes `consistency_surface.csv` and `.tex`, under both SE types.
 
 Random co-starter draws are off by default. To add them, set `MV_TIE_SEEDS="123 124 125 126 127 128 129 130 131 132"`.
@@ -49,8 +52,6 @@ Random co-starter draws are off by default. To add them, set `MV_TIE_SEEDS="123 
 ```
 OUT=output_v5 MAIN_FRAME=lead1n P_STEPS="10" bash run_paper.sh
 ```
-Step 10 ends with the staying-out model on the main measure (fmid and mid):
-- the unit-weight fit with the dispute × state bootstrap, `B_SO` draws (default 1,000, seed 123), on `CORES_MAIN` cores;
-- the 1/n point fit beside it.
+Step 10 ends with the staying-out model on the main measure (fmid and mid): the unit-weight fit and the 1/n fit, with three-way SEs as the main inference. The bootstrap is off by default; `B_SO=1000` turns it on.
 
 Output goes to `output_v5/paper/stayout/<sample>_unit/` and `<sample>_1n/`.

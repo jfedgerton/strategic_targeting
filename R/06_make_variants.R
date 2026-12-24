@@ -260,10 +260,10 @@ if (VAR %in% c("leadonly", "leadentry", "lead1", "lead1n", "leadseq")) {
   if (VAR == "lead1n") { D <- merge(D, lead[, .(ev_id, n_start)], by = "ev_id", sort = FALSE); D[, w := w / n_start]   # n_start kept: R/lib/s2_cell.R s1_tie_rule()
     stopifnot(all(D[chosen == 1L, sum(w), by = disp]$V1 <= 1 + 1e-9)) }   # each dispute weighs at most 1 in total (as in lead1)
   if (VAR == "leadseq") {
-    ## PI 2026-12-24: sequential entry weight. Every COW originator is a stage-1 decision; a state entering the initiating side when E states are
-    ## already on it gets 1 / (E + 1), and the m states entering in the same month share it: w = 1 / ((E + 1) m). So co-starters at onset get
-    ## 1/n each (as lead1n), a later originator joining two states gets 1/3. E and m count every initiating-side state in the stage-2
-    ## classification at the dump's window (--classification, --window), as leadentry does. The weight replaces the dump's base weight.
+    ## PI 2026-12-24: sequential entry weight. Every COW originator is a stage-1 decision. A state entering the initiating side when E states
+    ## are already on it, together with m - 1 others in the same month, gets 1 / (E + m): co-starters at onset 1/n each, a later entrant joining
+    ## E states 1/(E + 1), a pair joining E states 1/(E + 2) each. E and m count every initiating-side state in the stage-2 classification at the
+    ## dump's window (--classification, --window), as leadentry does. The weight REPLACES the dump's base weight (leadentry multiplies it).
     CLF <- opt("classification", ""); WIN <- as.integer(opt("window", NA)); stopifnot(nzchar(CLF), file.exists(CLF), is.finite(WIN))
     CL <- unique(as.data.table(readRDS(CLF))[W == WIN & side_rel == "A", .(disp = as.integer(dispnum), ccode = as.integer(ccode), m_entry)])
     stopifnot(nrow(CL) > 0, !anyNA(CL$m_entry), !anyDuplicated(CL[, .(disp, ccode)]))
@@ -271,7 +271,7 @@ if (VAR %in% c("leadonly", "leadentry", "lead1", "lead1n", "leadseq")) {
     stopifnot(!anyNA(me$m_entry))   # every lead must be on its dispute's initiating side
     me[, `:=`(E = mapply(function(dd, mm) CL[disp == dd & m_entry < mm, uniqueN(ccode)], disp, m_entry),
               m = mapply(function(dd, mm) CL[disp == dd & m_entry == mm, uniqueN(ccode)], disp, m_entry))]
-    stopifnot(all(me$m >= 1L), all(me$E >= 0L)); me[, wseq := 1 / ((E + 1) * m)]
+    stopifnot(all(me$m >= 1L), all(me$E >= 0L)); me[, wseq := 1 / (E + m)]
     D <- merge(D, me[, .(ev_id, wseq)], by = "ev_id", all.x = TRUE, sort = FALSE); stopifnot(!anyNA(D$wseq))
     D[, w := wseq][, wseq := NULL]
     logf("leadseq: window %d; leads entering with 0 / 1 / 2+ states already on the side: %d / %d / %d; sharing a month with others %d; weights %s", WIN,

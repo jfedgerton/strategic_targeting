@@ -2,6 +2,8 @@
 ## Every decision chooses among: no attack (reference, utility 0) | attack target j alone (bil) | attack target j in a coalition (coal).
 ##   U(g, j) = k_g + initiator terms_g (M_i, R_i z-scored by year, major, democracy, any MID at t-1, log system size)
 ##             + surface_g(dM, dM^2, dR, dR^2, dM*dR) + nine dyadic controls (shared by the two types; --controls=none drops them)
+## Stage 2 (PI 2026-12-24): the staying-out model shares stage 2 with the between-target model (its target effects theta); a target-FE
+##   staying-out fit did not converge. Frames: lead1n (main) and leadseq (sequential entry weight, tie rule each only).
 ## Strata. Each war decision of the main frame (--dump = lead1n) is a stratum; its targets are EXACTLY the main frame's choice set for that
 ##   decision (system member at t, already-fighting targets cut; audit F08). The unit is the decision, not the state-year: a state that starts
 ##   two wars in a year has two strata (audit F10). State-years that start no war are sampled at --none_rate (seed --seed) and weighted
@@ -25,15 +27,15 @@
 ##   share_wald_p05 for Wald rows).
 ## Usage: Rscript R/s1_stayout.R --dump=<lead1n dump> --positions=<positions rds> --spec=<measure> --build=<stage-2 build (capability shares)>
 ##          --dyads=<DY.rds> --out=<folder> [--exclude_dump=<per-event onset dump>] [--none_rate=0.25] [--seed=123] [--tie=each] [--tie_seed=123]
-##          [--costart_weight=1n|unit] [--drop_disp=31] [--controls=full|none] [--stage2_edges=<edges dir>] [--B=0] [--boot_seed=123] [--cores=1]
+##          [--costart_weight=1n|unit] [--drop_disp=31] [--controls=full|none] [--B=0] [--boot_seed=123] [--cores=1]
 suppressPackageStartupMessages({ library(data.table); library(survival) })
 this_file <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[1]); RD <- dirname(normalizePath(this_file))
 for (f in c("s2.R", "s2_fit.R", "sry.R", "s2_cell.R")) source(file.path(RD, "lib", f))
 args <- commandArgs(trailingOnly = TRUE)
 opt <- function(name, default = NULL) { a <- grep(paste0("^--", name, "="), args, value = TRUE); if (length(a)) sub(paste0("^--", name, "="), "", a) else default }
-known <- c("dump", "positions", "spec", "build", "dyads", "out", "exclude_dump", "stage2_edges", "none_rate", "seed", "tie", "tie_seed", "costart_weight", "drop_disp", "controls", "B", "boot_seed", "cores")
+known <- c("dump", "positions", "spec", "build", "dyads", "out", "exclude_dump", "none_rate", "seed", "tie", "tie_seed", "costart_weight", "drop_disp", "controls", "B", "boot_seed", "cores")
 fl <- sub("^--([A-Za-z0-9_]+)=.*$", "\\1", args); if (any(!fl %in% known) || anyDuplicated(fl)) stop("unknown or duplicated option: ", paste(fl, collapse = " "))
-DUMPF <- opt("dump"); POSF <- opt("positions"); SPEC <- opt("spec"); BUILD <- opt("build"); DYF <- opt("dyads"); OUT <- opt("out"); EXF <- opt("exclude_dump"); EDIR <- opt("stage2_edges")
+DUMPF <- opt("dump"); POSF <- opt("positions"); SPEC <- opt("spec"); BUILD <- opt("build"); DYF <- opt("dyads"); OUT <- opt("out"); EXF <- opt("exclude_dump")
 RATE <- as.numeric(opt("none_rate", "0.25")); SEED <- as.integer(opt("seed", "123"))
 TIE <- opt("tie", "each"); TIE_SEED <- as.integer(opt("tie_seed", "123"))
 CSW <- opt("costart_weight", "1n"); DROPX <- if (is.null(opt("drop_disp"))) character(0) else strsplit(opt("drop_disp"), ",")[[1]]; CTRL <- opt("controls", "full")
@@ -47,7 +49,7 @@ OPTS <- data.table(tie = if (TIE == "rand") paste0("rand", TIE_SEED) else TIE, c
 say("options: %s", paste(names(OPTS), unlist(OPTS), sep = "=", collapse = " | "))
 
 ## ---- 1. inputs and decisions ---------------------------------------------------------------------------------------------------------
-dump <- readRDS(DUMPF); stopifnot(dump$variant %in% c("lead1n", "lead1"), identical(dump$roles, c("bil", "coal")), TIE == "each" || dump$variant == "lead1n")
+dump <- readRDS(DUMPF); stopifnot(dump$variant %in% c("lead1n", "lead1", "leadseq"), identical(dump$roles, c("bil", "coal")), TIE == "each" || dump$variant == "lead1n")
 pz <- readRDS(POSF); key <- as.data.table(pz$key); stopifnot(SPEC %in% colnames(pz$R)); R <- pz$R[, SPEC]
 B <- s2_base(BUILD); PV <- as.data.table(B$SI$PV)[, .(ccode, year, M)]
 DY <- as.data.table(readRDS(DYF)$DY); stopifnot(all(DY$ty == DY$yr - 1L), !anyDuplicated(DY[, .(c1, c2, yr)]), all(c("sys_i_t", "sys_j_t", "mid_cont") %in% names(DY)))
@@ -137,32 +139,6 @@ g1 <- function(ax, gp = NA) r[alt == "coal-bil" & axis == ax & (is.na(gp) | gap 
 say("coal-bil: M %.2f (%.2f; disp %.2f) | R+1 %.2f (%.2f; disp %.2f) | diagonal %.2f (%.2f; disp %.2f) | interaction %.2f (%.2f; disp %.2f) | curvature p %.3g (disp %.3g) | surface p %.3g (disp %.3g)",
     g1("M", -1)$est, g1("M", -1)$se, g1("M", -1)$se_disp, g1("R", 1)$est, g1("R", 1)$se, g1("R", 1)$se_disp, g1("MR", 1)$est, g1("MR", 1)$se, g1("MR", 1)$se_disp,
     g1("int")$est, g1("int")$se, g1("int")$se_disp, g1("W_curv")$p, g1("W_curv")$p_disp, g1("W_surf")$p, g1("W_surf")$p_disp)
-
-## ---- 5b. staying-out stage 1 carried into stage 2 (--stage2_edges; PI 2026-12-24) ------------------------------------------------------
-## Target attractiveness from the staying-out model: the same fit with target fixed effects on the rows of chosen targets (stay-out rows kept;
-## stay-out is the FE reference, so k_bil is dropped and k_coal kept), as s1_fit_fe does for the between-target model; repeat targets get their
-## own effect, once-chosen targets one shared level. Repeat targets only,
-## centred and clipped at +/-5 (joint_fe_cell); then the stage-2 joiner model with bbar from these effects (s2_rows_from_b), on the measure's
-## own edges; disputes dropped by --drop_disp leave stage 2 too. Writes s1_stayout_stage2.csv.
-## NOT USED YET (PI 2026-12-24): the target-FE staying-out fit does not converge on the main measure (constants drift against the target
-## effects; rare targets separate). Kept behind the option for the decision on how to link staying out to stage 2.
-if (!is.null(EDIR)) {
-  tgb <- sort(unique(CH$c2)); REPt <- names(which(table(CH$c2) >= 2))
-  XF <- X[alt == 0L | c2 %in% tgb]; XF <- XF[XF[, .(k = .N), by = sid][k > 1L, .(sid)], on = "sid"]
-  ## one effect per REPEAT target (the only ones stage 2 uses); once-chosen targets share one level "other" (their own effects are not identified
-  ## against thousands of no-war alternatives and stop the fit from converging)
-  XF[, tfe := factor(fifelse(alt == 0L, "none", fifelse(as.character(c2) %in% REPt, as.character(c2), "other")), levels = c("none", "other", sort(REPt)))]
-  fF <- as.formula(paste("Surv(tt, chosen) ~", paste(c(SURF, ZF, setdiff(INIT, "k_bil"), "tfe"), collapse = " + "), "+ strata(sid)"))
-  mF <- fit(XF, XF$wt, fo = fF); bF <- coef(mF)[grepl("^tfe", names(coef(mF)))]; names(bF) <- sub("^tfe", "", names(bF))
-  bt <- bF[names(bF) %in% REPt & is.finite(bF)]; bt <- pmin(pmax(bt - mean(bt), -5), 5)
-  arm <- { bn <- basename(POSF); if (grepl("^positions_igo_arm", bn)) "igo" else if (grepl("^positions_core_", bn)) "core" else if (grepl("^positions_dipl_", bn)) "dipl" else stop("cannot tell arm of ", bn) }
-  E2 <- s2_spec_edges(arm, SPEC, EDIR); X2 <- s2_prepare(B, key, R, E2)
-  if (length(DROPX)) X2 <- X2[!as.character(dispnum) %in% DROPX]
-  R2 <- s2_rows_from_b(bt, X2, B$TS, stage = "S2SO")
-  fwrite(cbind(R2, n_repeat_targets = length(bt), OPTS), file.path(OUT, "s1_stayout_stage2.csv"))
-  say("stage 2 from the staying-out stage 1: %d repeat targets; join defenders whole-surface chi2 %.1f; theta A %.2f, B %.2f",
-      length(bt), R2[stage == "S2SOW" & alt == "B" & axis == "whole", est], R2[axis == "theta" & alt == "A", est], R2[axis == "theta" & alt == "B", est])
-}
 
 ## ---- 6. bootstrap: war strata by dispute, no-war strata by state (--B > 0) -------------------------------------------------------------------
 if (NB > 0L) {

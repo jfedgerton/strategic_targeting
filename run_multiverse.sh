@@ -37,7 +37,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"; source config.sh
 O="${OUT:-output_init}"; S2=$O/stage2; MV=$O/multiverse; mkdir -p $MV/{dumps,sweep,summary,logs}
-STEPS="${MV_STEPS:-1 2 3 4}"; MODELS="${MV_MODELS:-A A_lead1 B C A_dispwt B_dispwt C_dispwt A_dropcoal B_dropcoal C_dropcoal A_leadonly A_leadentry A_lead1n A_lead1n_dec A_lead1n_one}"
+STEPS="${MV_STEPS:-1 2 3 4}"; MODELS="${MV_MODELS:-A A_lead1 B C A_dispwt B_dispwt C_dispwt A_dropcoal B_dropcoal C_dropcoal A_leadonly A_leadentry A_leadseq A_lead1n A_lead1n_dec A_lead1n_one}"
 ## PI 2026-12-19: the full sweep over every layer combination is A, B and C; the robustness frames (*_dispwt, *_dropcoal) run on the named
 ## measures only (the main book measure and its IGO-hyperedge counterpart), every window x sample
 NAMED="${MAIN_SPEC};Graw_hyper_book|igo+def+off+dca+pta|pr"; MVW="${MV_WINDOWS:-$WINDOWS}"; MAXC="${MV_MAX_CELLS:-0}"
@@ -51,7 +51,7 @@ fresh() { [ -s "$1.stamp" ] && [ "$(cat "$1.stamp")" = "$2" ]; }
 stamp() { echo "$2" > "$1.stamp.tmp" && mv "$1.stamp.tmp" "$1.stamp"; }
 wtag() { [ "$1" -gt 0 ] && echo "_w${1}d" || echo ""; }
 [ -e $O/.created_by_run_all ] || die "$O is not a run_all.sh output folder"
-for M in $MODELS; do case $M in A|B|C|A_dispwt|B_dispwt|C_dispwt|A_dropcoal|B_dropcoal|C_dropcoal|A_lead1|A_leadonly|A_leadentry|A_lead1n|A_lead1n_dec|A_lead1n_one) ;; *) die "unknown model $M";; esac; done
+for M in $MODELS; do case $M in A|B|C|A_dispwt|B_dispwt|C_dispwt|A_dropcoal|B_dropcoal|C_dropcoal|A_lead1|A_leadonly|A_leadentry|A_leadseq|A_lead1n|A_lead1n_dec|A_lead1n_one) ;; *) die "unknown model $M";; esac; done
 POSD=$O/positions
 ALLPOS=$(ls "$POSD"/positions_*.rds 2>/dev/null | grep -v positions_cmp | paste -sd, - || true)
 ## MV_POS (mechanics checks only): restrict to the listed positions files, e.g. MV_POS="positions_core_BOOKraw_ptadesta.rds,positions_core_Graw.rds"
@@ -62,7 +62,7 @@ ls "$POSD"/positions_core_G*.rds > /dev/null 2>&1 || die "grid positions missing
 say "model multiverse | commit $(git rev-parse --short HEAD) | out $MV | models $MODELS | windows $MVW | positions files $(echo $ALLPOS | tr ',' '\n' | wc -l | tr -d ' ') | cores $CORES"
 
 base_dump() { echo $O/dumps/long_init_bon$(wtag $1)_relyear_$2.rds; }
-model_dump() { local M=$1 W=$2 SM=$3; case $M in A) base_dump $W $SM;; C) echo $MV/dumps/pool$(wtag $W)_$SM.rds;; A_dispwt) echo $MV/dumps/dispwt$(wtag $W)_$SM.rds;; A_dropcoal) echo $MV/dumps/dropcoal6$(wtag $W)_$SM.rds;; C_dispwt) echo $MV/dumps/dispwt_pool$(wtag $W)_$SM.rds;; C_dropcoal) echo $MV/dumps/dropcoal6_pool$(wtag $W)_$SM.rds;; B) echo $MV/dumps/count$(wtag $W)_$SM.rds;; B_dispwt) echo $MV/dumps/dispwt_count$(wtag $W)_$SM.rds;; B_dropcoal) echo $MV/dumps/dropcoal6_count$(wtag $W)_$SM.rds;; A_lead1) echo $MV/dumps/lead1$(wtag $W)_$SM.rds;; A_leadonly) echo $MV/dumps/leadonly$(wtag $W)_$SM.rds;; A_leadentry) echo $MV/dumps/leadentry$(wtag $W)_$SM.rds;; A_lead1n|A_lead1n_dec|A_lead1n_one) echo $MV/dumps/lead1n$(wtag $W)_$SM.rds;; esac; }
+model_dump() { local M=$1 W=$2 SM=$3; case $M in A) base_dump $W $SM;; C) echo $MV/dumps/pool$(wtag $W)_$SM.rds;; A_dispwt) echo $MV/dumps/dispwt$(wtag $W)_$SM.rds;; A_dropcoal) echo $MV/dumps/dropcoal6$(wtag $W)_$SM.rds;; C_dispwt) echo $MV/dumps/dispwt_pool$(wtag $W)_$SM.rds;; C_dropcoal) echo $MV/dumps/dropcoal6_pool$(wtag $W)_$SM.rds;; B) echo $MV/dumps/count$(wtag $W)_$SM.rds;; B_dispwt) echo $MV/dumps/dispwt_count$(wtag $W)_$SM.rds;; B_dropcoal) echo $MV/dumps/dropcoal6_count$(wtag $W)_$SM.rds;; A_lead1) echo $MV/dumps/lead1$(wtag $W)_$SM.rds;; A_leadonly) echo $MV/dumps/leadonly$(wtag $W)_$SM.rds;; A_leadentry) echo $MV/dumps/leadentry$(wtag $W)_$SM.rds;; A_leadseq) echo $MV/dumps/leadseq$(wtag $W)_$SM.rds;; A_lead1n|A_lead1n_dec|A_lead1n_one) echo $MV/dumps/lead1n$(wtag $W)_$SM.rds;; esac; }
 
 ## lead1n decision grid (header): configurations "tie|weight|drop|controls" of a model, and the sweep folder of one configuration
 lead1n_cfgs() { case $1 in
@@ -79,18 +79,18 @@ if has 1; then
   for W in $MVW; do for SM in fmid mid; do
     BD=$(base_dump $W $SM); [ -s $BD ] || die "missing stage-1 dump $BD"
     ## A-side frames first (C_* models pool them), so the order below matters
-    for M in A_dispwt A_dropcoal B C B_dispwt C_dispwt B_dropcoal C_dropcoal A_lead1 A_leadonly A_leadentry A_lead1n; do
-      [[ " $MODELS " == *" $M "* ]] || { [[ $M == A_* ]] && [[ " $MODELS " == *" C_${M#A_} "* || " $MODELS " == *" B_${M#A_} "* ]]; } || { [ $M = A_lead1n ] && [[ " $MODELS " == *" A_lead1n_"* ]]; } || continue
+    for M in A_dispwt A_dropcoal B C B_dispwt C_dispwt B_dropcoal C_dropcoal A_lead1 A_leadonly A_leadentry A_leadseq A_lead1n; do
+      [[ " $MODELS " == *" $M "* ]] || { [[ $M == A_* ]] && [[ " $MODELS " == *" C_${M#A_} "* || " $MODELS " == *" B_${M#A_} "* ]]; } || { [ $M = A_lead1n ] && [[ " $MODELS " == *" A_lead1n_"* ]]; } || { [ $M = A_leadseq ] && [[ " $MODELS " == *" A_lead1n"* ]]; } || continue
       F=$(model_dump $M $W $SM); SRC=$BD
       case $M in C) ARGS="--variant=pool";; A_dispwt) ARGS="--variant=dispwt";; A_dropcoal) ARGS="--variant=dropcoal --n=6";;
                  C_dispwt) SRC=$(model_dump A_dispwt $W $SM); ARGS="--variant=pool";; C_dropcoal) SRC=$(model_dump A_dropcoal $W $SM); ARGS="--variant=pool";;
                  B) ARGS="--variant=count";; B_dispwt) SRC=$(model_dump A_dispwt $W $SM); ARGS="--variant=count";; B_dropcoal) SRC=$(model_dump A_dropcoal $W $SM); ARGS="--variant=count";;
                  A_lead1) ARGS="--variant=lead1";; A_leadonly) ARGS="--variant=leadonly";; A_lead1n) ARGS="--variant=lead1n";;
-                 A_leadentry) CLF=$S2/builds/w${W}_${SM}/s2_classification_w0_6.rds; [ -s $CLF ] || die "missing $CLF (run_stage2.sh step 2)"; ARGS="--variant=leadentry --classification=$CLF --window=$W";; esac
+                 A_leadentry|A_leadseq) CLF=$S2/builds/w${W}_${SM}/s2_classification_w0_6.rds; [ -s $CLF ] || die "missing $CLF (run_stage2.sh step 2)"; ARGS="--variant=${M#A_} --classification=$CLF --window=$W";; esac
       [ -s $SRC ] || die "missing source dump $SRC for $M"
-      ST="$(h R/06_make_variants.R) $(h $SRC) $ARGS"; [ $M = A_leadentry ] && ST="$ST $(h $CLF)"
+      ST="$(h R/06_make_variants.R) $(h $SRC) $ARGS"; [[ $M == A_leadentry || $M == A_leadseq ]] && ST="$ST $(h $CLF)"
       { [ -s $F ] && fresh $F "$ST"; } && continue
-      runR "pool:|dispwt:|dropcoal:|count:|lead1n:|wrote|Error" R/06_make_variants.R $SRC $F $ARGS || die "variant dump $M w$W $SM failed"
+      runR "pool:|dispwt:|dropcoal:|count:|lead1n:|leadseq:|wrote|Error" R/06_make_variants.R $SRC $F $ARGS || die "variant dump $M w$W $SM failed"
       stamp $F "$ST"
     done
   done; done
@@ -168,12 +168,13 @@ if has 5; then
   SO_MAIN="main|each|unit|none|full|0.25"
   SO_NAMED=""; for t_ in each lowest strongest weakest central isolated $(for s_ in ${MV_TIE_SEEDS:-}; do printf "rand:%s " $s_; done); do
     for w_ in 1n unit; do [ "$t_|$w_" = "each|unit" ] || SO_NAMED="$SO_NAMED decision|$t_|$w_|none|full|0.25"; done; done
+  SO_NAMED="$SO_NAMED decision|each|seq|none|full|0.25"   # PI 2026-12-24: sequential entry weight (A_leadseq frame)
   SO_NAMED="$SO_NAMED one-at-a-time|each|unit|31|full|0.25 one-at-a-time|each|unit|none|none|0.25 one-at-a-time|each|unit|none|full|0.1 one-at-a-time|each|unit|none|full|0.5"
   so_cell() { local W=$1 SM=$2 PF=$3 SP=$4 CF=$5; local tier t_ w_ d_ c_ r_; IFS='|' read -r tier t_ w_ d_ c_ r_ <<< "$CF"
-    local DP; DP=$(model_dump A_lead1n $W $SM); local BD=$S2/builds/w${W}_${SM} EX; EX=$(base_dump $W $SM)
+    local DP; DP=$(model_dump A_lead1n $W $SM); [ "$w_" = seq ] && DP=$(model_dump A_leadseq $W $SM); local BD=$S2/builds/w${W}_${SM} EX; EX=$(base_dump $W $SM)
     local TAG; TAG=$(printf "%s" "$SP" | shasum -a 256 | cut -c1-12)
     local CN="t-${t_/:/}_w-${w_}_d-${d_}_c-${c_}_r${r_}"; local OD=$SOD/w${W}_${SM}/$CN/$(basename $PF .rds)/$TAG
-    local A="--tie=${t_%%:*} --costart_weight=$w_ --controls=$c_ --none_rate=$r_ --seed=123"
+    local A="--tie=${t_%%:*} --costart_weight=${w_/seq/1n} --controls=$c_ --none_rate=$r_ --seed=123"
     [[ $t_ == rand:* ]] && A="$A --tie_seed=${t_#rand:}"; [ "$d_" = none ] || A="$A --drop_disp=$d_"
     local S="$(h R/s1_stayout.R) $(for f in R/lib/s2.R R/lib/s2_fit.R R/lib/sry.R R/lib/s2_cell.R; do h $f; done) $(h $DP) $(h $EX) $(h $PF) $(h $DYF) $BH $SP $A"
     printf "%s\t%s\n" "$OD" "$tier" >> $VIS
@@ -183,6 +184,7 @@ if has 5; then
     stamp $OD/s1_stayout_f45.csv "$S"; touch $OD.ok; }
   for W in $MVW; do for SM in fmid mid; do
     DP=$(model_dump A_lead1n $W $SM); [ -s $DP ] || die "step 5: missing lead1n dump $DP (step 1 with an A_lead1n model)"
+    [ -s $(model_dump A_leadseq $W $SM) ] || die "step 5: missing leadseq dump $(model_dump A_leadseq $W $SM) (step 1 builds it with any A_lead1n model)"
     EX=$(base_dump $W $SM); [ -s $EX ] || die "step 5: missing onset dump $EX"
     BD=$S2/builds/w${W}_${SM}; [ -s $BD/s2_meta.rds ] || die "step 5: missing build $BD"
     BH="$(for f in $BD/*.rds; do h $f; done | tr '\n' ' ')"   # audit F15: every build file (bash 3.2: no associative arrays)
@@ -217,7 +219,7 @@ if has 3; then
   ST="complete"; [ -n "$GAPS" ] && ST="incomplete"   # GPT G-028: a summary of a sweep with gaps is marked provisional
   ## GPT G-044: the surface block reads only the lead1n sweep folders that the current MV_MODELS / MV_TIE_SEEDS / MV_WINDOWS imply
   MAN=$MV/summary/lead1n_manifest.txt; : > $MAN
-  for M in $MODELS; do [[ $M == A_lead1n* ]] || continue; for CF in $(lead1n_cfgs $M); do OM=$(lead1n_outm $M "$CF")
+  for M in $MODELS; do [[ $M == A_lead1n* || $M == A_leadseq ]] || continue; for CF in $(lead1n_cfgs $M); do OM=$(lead1n_outm $M "$CF")
     for W in $MVW; do for SM in fmid mid; do printf "%s\t%s\t%s\n" "$OM" "$W" "$SM" >> $MAN; done; done; done; done
   runR "CONSISTENCY_DONE|consistent|INCOMPLETE|MANIFEST|Error" R/consistency.R --lead1n_manifest=$MAN --status=$ST --sweep_root=$MV/sweep --directions=docs/consistency_directions.md --main_spec="$MAIN_SPEC" \
     --hyper_spec='Graw_hyper_book|igo+def+off+dca+pta|pr' --stayout=$MV/summary/stayout_all.csv --out=$MV/summary || die "consistency summary failed"

@@ -218,7 +218,7 @@ S1_SIDE_COLS <- list(lead = c("lead", "lead"), tw = c("tw", "tw"))
 ## single-starter decisions are never touched.
 TIE_RULES <- c("each", "avg", "rand", "lowest", "strongest", "weakest", "central", "isolated")
 s1_tie_rule <- function(D, rule, key, R, PV, roles, seed = 123L) {
-  stopifnot(rule %in% TIE_RULES, "n_start" %in% names(D)); if (rule == "each") return(D)
+  stopifnot(rule %in% TIE_RULES); if (rule == "each") return(D); stopifnot("n_start" %in% names(D))   # n_start: lead1n frames only
   D <- copy(D); kk <- paste(key$ccode, key$year); pk <- paste(PV$ccode, PV$year)
   ch <- unique(D[chosen == 1L, .(ev_id, disp, c1, c2, yr, n_start, w)]); stopifnot(!anyDuplicated(ch$ev_id))
   tie <- ch[n_start > 1L]; if (!nrow(tie)) return(D)
@@ -302,18 +302,6 @@ tie_opp_terms <- function(design) vapply(c("A", "B", "O"), function(al) { t <- g
 ## bbar per dispute (PI 2026-12-23): mean theta over the target side; a side with no repeat target (no theta) gets bbar = 0 and bbar_none = 1
 ## and stays in (before: dropped, 38 of 544 disputes in the main cell). With fill_b every target has a value, so bbar_none is constant and
 ## fit_mnl drops it. Same rule as R/s2_monthly_main.R (mk_bbar) and the counterfactual design (R/lib/s2_cf.R).
-## PI 2026-12-24: stage 2 from a vector of target fixed effects b (named by ccode; already restricted to repeat targets, centred and clipped
-## as in joint_fe_cell), for stage-1 models other than the between-target one (the staying-out model). Same rows as joint_fe_cell's stage 2.
-s2_rows_from_b <- function(b, X, TS, design = S2_REF_DESIGN, stage = "S2") { STG <- stage   # STG: no clash with the tables' stage column
-  bb <- bbar_table(TS, b); X1 <- merge(X, bb, by = "dispnum")
-  F_t <- fit_mnl(X1, lapply(design, function(v) c(v, "bbar", "bbar_none")), "cell")
-  sc <- rbind(surf_contrasts(F_t), surf_diag(F_t)); sc <- sc[, .(alt, axis, gap, est, se)][, stage := STG]
-  sw <- s2_surface_tests(F_t); sw[, stage := fifelse(stage == "S2W", paste0(STG, "W"), STG)]
-  th <- data.table(alt = c("A", "B", "O"), axis = "theta", gap = NA_real_, est = F_t$b[c("A:bbar", "B:bbar", "O:bbar")], se = sqrt(diag(F_t$V))[c("A:bbar", "B:bbar", "O:bbar")])[, stage := STG]
-  tq <- tie_terms(design); to <- tie_opp_terms(design); seo <- sqrt(diag(F_t$V))
-  tie <- rbind(data.table(alt = c("A", "B", "O"), axis = "tie_sum", gap = NA_real_, est = unname(F_t$b[tq]), se = unname(seo[tq])),
-               data.table(alt = c("A", "B", "O"), axis = "tie_opp", gap = NA_real_, est = unname(ifelse(is.na(to), NA_real_, F_t$b[to])), se = unname(ifelse(is.na(to), NA_real_, seo[to]))))[, stage := STG]
-  rbindlist(list(sc, sw, th, tie), use.names = TRUE) }
 bbar_table <- function(TS, b) { z <- TS[, .(dispnum, b = b[as.character(ccode)])][, .(bbar = mean(b, na.rm = TRUE)), by = dispnum]
   z[, bbar_none := as.integer(!is.finite(bbar))][bbar_none == 1L, bbar := 0]; stopifnot(!anyNA(z$bbar)); z }
 ## ---- surface tests for sweep cells (PI 2026-12-23: "the surfaces differ" is the claim the multiverse must test). Wald rows carry est = chi2,

@@ -29,7 +29,7 @@ B <- s2_base(BUILD); W_REF <- B$window; dump <- readRDS(DUMPF)
 cm <- if (is.null(dump$coorig_months)) 0L else as.integer(dump$coorig_months)
 smp <- c(stage1 = "fmid", gml = "fmid", mid = "mid")[[B$meta$fatal_def]]
 ## PI 2026-12-19 / G-031: model and lead-frame variants of the init frame (_lead1/_leadonly/_leadentry, PI 2026-12-21) (06_make_variants.R: _count, _dispwt, _dropcoalN, _pool) are allowed; model C needs the pooled frame
-if (!grepl("^init(_dispwt|_dropcoal[0-9]+|_lead1|_lead1n|_leadonly|_leadentry)?(_count|_pool)?$", dump$types) || cm != W_REF || dump$sample != smp) stop(sprintf("dump (%s, window %d, %s) does not match the build (init[variant], window %d, %s)", dump$types, cm, dump$sample, W_REF, smp))
+if (!grepl("^init(_dispwt|_dropcoal[0-9]+|_lead1|_lead1n|_leadonly|_leadentry|_leadseq)?(_count|_pool)?$", dump$types) || cm != W_REF || dump$sample != smp) stop(sprintf("dump (%s, window %d, %s) does not match the build (init[variant], window %d, %s)", dump$types, cm, dump$sample, W_REF, smp))
 if ((DESIGN == "C") != grepl("_pool$", dump$types)) stop("--design=C requires the pooled (_pool) dump and the pooled dump requires --design=C")
 if (TIE != "each" && !identical(dump$variant, "lead1n")) stop("--tie needs the lead1n frame (06_make_variants.R --variant=lead1n)")
 PVT <- as.data.table(B$SI$PV)[, .(ccode, year, M)]

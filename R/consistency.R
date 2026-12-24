@@ -125,14 +125,14 @@ ggsave(file.path(OUT, "fig_speccurve.pdf"), g, width = 10, height = 8)
 ## (W_surf) Wald tests (p < .05). Each share is reported under the three-way and the dispute-clustered SEs.
 SURF <- data.table(quantity = c("material (stronger target)", "diagonal (stronger and less central)", "interaction difference", "curvature test", "whole-surface test"),
                    axis = c("M", "MR", "int", "W_curv", "W_surf"), gap = c(-1, 1, NA, NA, NA), sign = c(1, 1, -1, NA, NA))
-optlab <- function(m) { o <- sub("^A_lead1n_?", "", m); o <- sub("t-rand[0-9]+", "t-rand", o); fifelse(o == "", "tie each, weight 1n", o) }
-tierof <- function(m) fcase(m == "A_lead1n", "main", grepl("^A_lead1n_t-", m), "decision", grepl("^A_lead1n_o-", m), "one-at-a-time", default = "other")
+optlab <- function(m) { if (any(m == "A_leadseq")) m[m == "A_leadseq"] <- "A_lead1n_frame-leadseq"; o <- sub("^A_lead1n_?", "", m); o <- sub("t-rand[0-9]+", "t-rand", o); fifelse(o == "", "tie each, weight 1n", o) }
+tierof <- function(m) fcase(m == "A_lead1n", "main", grepl("^A_lead1n_t-", m) | m == "A_leadseq", "decision", grepl("^A_lead1n_o-", m), "one-at-a-time", default = "other")
 score1 <- function(x, q, se_col, p_col = NULL) {
   if (is.na(q$sign)) x[, sig := (if (is.null(p_col)) pchisq(est, se, lower.tail = FALSE) else get(p_col)) < 0.05][, wrong := FALSE]
   else x[, `:=`(sig = abs(est / get(se_col)) > 1.96 & sign(est) == q$sign, wrong = abs(est / get(se_col)) > 1.96 & sign(est) != q$sign)]
   x }
 SB <- list()
-L1 <- C[grepl("^A_lead1n", model) & alt == "coal-bil"]
+L1 <- C[(grepl("^A_lead1n", model) | model == "A_leadseq") & alt == "coal-bil"]
 if (!is.null(MANF)) { MN <- fread(MANF, header = FALSE, col.names = c("model_raw", "window", "sample"), sep = "\t")   # GPT G-044: only the folders the current settings imply
   n0 <- uniqueN(L1[, .(model_raw, window, sample)]); L1 <- L1[MN, on = .(model_raw, window, sample), nomatch = NULL]
   got <- unique(L1[, .(model_raw, window, sample)]); miss <- MN[!got, on = .(model_raw, window, sample)]
@@ -145,7 +145,7 @@ if (nrow(L1)) for (i in seq_len(nrow(SURF))) { q <- SURF[i]; w <- q$axis %in% c(
     SB[[length(SB) + 1L]] <- x[, .(model_set = "between targets", se_type = sv, quantity = q$quantity, n_cells = .N, share_sig_main_sign = mean(sig),
                                    share_sig_opposite = mean(wrong), median_est = median(est)), by = .(tier, option)] } }
 if (!is.null(SOF) && file.exists(SOF)) { SO <- fread(SOF)[alt == "coal-bil"]
-  SO[, option := fifelse(tier == "main", "tie each, weight unit", sub("t-rand[0-9]+", "t-rand", sub("_c-full_r0.25$", "", config)))]
+  SO[, option := fifelse(tier == "main", "tie each, weight unit", sub("t-each_w-seq_d-none", "frame-leadseq", sub("t-rand[0-9]+", "t-rand", sub("_c-full_r0.25$", "", config))))]
   for (i in seq_len(nrow(SURF))) { q <- SURF[i]
     x <- SO[axis == q$axis & (is.na(q$gap) | gap == q$gap) & is.finite(est)]; if (!nrow(x)) next
     for (sv in c("three-way", "dispute + target", "dispute")) { y <- copy(x)
