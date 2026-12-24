@@ -1,11 +1,13 @@
-# Launch note: lead1n decision grid (Dec 24, 2026)
+# Launch note: the multiverse (Dec 24, 2026)
+
+The production folder is `output_full`. Its stage 1 finished on Dec 23 at 20:12 (commit 3c0cb77), but stage 2 never started: the run_all guard in `run_stage2.sh` matched the chaining shell (fixed in e08e8da). So no multiverse has run yet. These steps build stage 2 and then run the whole multiverse: the earlier models and the lead1n decision grid.
 
 Run these only after the current `run_multiverse.sh` has exited. Bash reads scripts lazily, so pulling mid-run can corrupt the run.
 
-## 0. Check that the current run has finished
+## 0. Check that nothing is running
 ```
-pgrep -fl run_multiverse.sh || echo "not running"
-tail -3 output_v5/multiverse/logs/run_*.log     # expect MULTIVERSE_DONE (or _WITH_GAPS)
+pgrep -fl "run_all.sh|run_stage2.sh|run_multiverse.sh|R/07_fit_sweep.R" || echo "not running"
+tail -2 full_run.log      # expect LOOP_DONE and the old STOP line
 ```
 
 ## 1. Pull
@@ -15,10 +17,16 @@ git fetch origin && git checkout targeting-multiverse-wip && git pull --ff-only
 git log --oneline -1          # expect the Dec 24 decision-grid commit or later
 ```
 
-## 2. Preflight: archive lead1n folders from older code (nothing is deleted)
+## 2. Stage-2 builds (edges and builds for every window x sample; about 1-2 h, my estimate)
+```
+OUT=output_full S2_STEPS="1 2" bash run_stage2.sh
+```
+Steps 3-6 of `run_stage2.sh` are the older layered runs and the bootstrap; the multiverse below replaces them.
+
+## 2b. Preflight: archive lead1n folders from older code (nothing is deleted)
 Sweep and staying-out folders are fingerprinted against the code that made them, so folders left by older code stop the run. List them, then move any that exist into a dated archive:
 ```
-MV=output_v5/multiverse; ls -d $MV/sweep/A_lead1n* $MV/sweep/A_leadseq $MV/stayout $MV/twoway_lead1n $MV/dumps/lead1n* $MV/dumps/leadseq* 2>/dev/null
+MV=output_full/multiverse; ls -d $MV/sweep/A_lead1n* $MV/sweep/A_leadseq $MV/stayout $MV/twoway_lead1n $MV/dumps/lead1n* $MV/dumps/leadseq* 2>/dev/null
 AR=$MV/archive_$(date +%Y%m%d_%H%M); mkdir -p $AR/sweep $AR/dumps
 for d in $MV/sweep/A_lead1n* $MV/sweep/A_leadseq; do [ -e "$d" ] && mv "$d" $AR/sweep/; done
 for d in $MV/stayout $MV/twoway_lead1n; do [ -e "$d" ] && mv "$d" $AR/; done
@@ -30,7 +38,7 @@ The earlier models (A, B, C and their frames) are left in place.
 ## 3. Mechanics check in its own folder (one window, the six book measures; about 15–20 min)
 `MV_DIR` keeps the check out of the production folder, so it neither reads nor deletes production results. `CORES` caps the sweep's workers; `MV_SO_PAR` caps the staying-out processes.
 ```
-OUT=output_v5 MV_DIR=output_v5/multiverse_check CORES=8 MV_SO_PAR=8 MV_STEPS="1 2 5 3" MV_MODELS="A_lead1n A_lead1n_one A_leadseq" \
+OUT=output_full MV_DIR=output_full/multiverse_check CORES=8 MV_SO_PAR=8 MV_STEPS="1 2 5 3" MV_MODELS="A_lead1n A_lead1n_one A_leadseq" \
   MV_WINDOWS="1" MV_MAX_CELLS=2 MV_POS="positions_core_BOOKraw_ptadesta.rds" bash run_multiverse.sh
 ```
 Expect `S2_SWEEP_DONE`, `STAYOUT_SUMMARY` and `CONSISTENCY_DONE`. Check these cells:
@@ -38,12 +46,13 @@ Expect `S2_SWEEP_DONE`, `STAYOUT_SUMMARY` and `CONSISTENCY_DONE`. Check these ce
 - **Between targets, drop dispute 31** (`A_lead1n_o-drop31`): material 0.99, diagonal 1.94, interaction −0.63.
 - **Staying out, main tier** (`multiverse_check/summary/stayout_all.csv`, `config` = `t-each_w-unit_d-none_c-full_r0.25`): material 1.19, diagonal 2.40, interaction −0.56.
 
-The check folder is separate, so delete only it afterwards: `rm -rf output_v5/multiverse_check`.
+The check folder is separate, so delete only it afterwards: `rm -rf output_full/multiverse_check`.
 
-## 4. Full run of the decision grid (resumable, so rerun the same command after a stop)
+## 4. Full multiverse (resumable, so rerun the same command after a stop; several days)
 ```
-OUT=output_v5 CORES=16 MV_SO_PAR=12 MV_STEPS="1 2 4 5 3" MV_MODELS="A_lead1n A_lead1n_dec A_lead1n_one A_leadseq" bash run_multiverse.sh
+OUT=output_full CORES=16 MV_SO_PAR=12 MV_STEPS="1 2 4 5 3" bash run_multiverse.sh
 ```
+With no `MV_MODELS`, every model runs: the earlier models (A, A_lead1, B, C and their dispwt / dropcoal / leadonly / leadentry frames) and the lead1n decision grid (A_lead1n, A_lead1n_dec, A_lead1n_one, A_leadseq). To run only the lead1n grid, add `MV_MODELS="A_lead1n A_lead1n_dec A_lead1n_one A_leadseq"`.
 - **Step 1** builds the lead1n dumps and the `leadseq` dumps. In `leadseq`, every COW originator is a decision, weighted 1/(states already on the side + states entering that month).
 - **Step 2** runs the between-target model:
   - main tier `A_lead1n` on all measures;
@@ -60,8 +69,8 @@ Random co-starter draws are off by default. To add them, set `MV_TIE_SEEDS="123 
 
 ## 5. Main-model paper run
 ```
-OUT=output_v5 MAIN_FRAME=lead1n P_STEPS="10" bash run_paper.sh
+OUT=output_full MAIN_FRAME=lead1n P_STEPS="10" bash run_paper.sh
 ```
 Step 10 ends with the staying-out model on the main measure (fmid and mid): the unit-weight fit and the 1/n fit, with three-way SEs as the main inference. The bootstrap is off by default; `B_SO=1000` turns it on.
 
-Output goes to `output_v5/paper/stayout/<sample>_unit/` and `<sample>_1n/`.
+Output goes to `output_full/paper/stayout/<sample>_unit/` and `<sample>_1n/`.
