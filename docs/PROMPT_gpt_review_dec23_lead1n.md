@@ -72,3 +72,18 @@ Check especially:
 - (b) That `--drop_disp` reaches stage 2 through `DROPD`.
 - (c) The bash quoting of `tie|weight|drop|controls` configurations and spec ids.
 - (d) That consistency.R scores Wald rows on p and contrasts on z under each SE type.
+
+## Dec 24, later (after your G-040 to G-045 review)
+Fixes: `9682d28` (G-040 to G-045) and `68b5a6c` (it repairs a regression in `9682d28` where a comment swallowed two sprintf arguments in `s2_05_sweep.R`). New since then:
+1. Dispute + target two-way SEs (`s1_vc_dt`): sweep stages S1NFC and S1NFCW, and the staying-out columns `se_dt` and `p_dt`. Three-way SEs stay the main inference.
+2. Stage-2-only model set: S2ALONE in the lead1n main tier and the drop-31 cells, with S2ALONEW surface tests.
+3. `leadseq` frame (`R/06_make_variants.R`):
+   - every COW originator is a stage-1 decision, weighted 1/(E + m);
+   - E = initiating-side states already on the side, m = states entering the same month, from the stage-2 classification;
+   - `A_leadseq` runs in both model sets.
+4. The staying-out bootstrap is off by default (`B_SO=0`). The staying-out model shares stage 2 with the between-target model.
+
+Check especially:
+- (a) That `leadseq`'s E and m count the same initiating-side states as `leadentry`.
+- (b) That the S2ALONEW rows cannot be confused with S2W downstream.
+- (c) The `A_leadseq` build condition in step 1 and its dump check in step 5.
