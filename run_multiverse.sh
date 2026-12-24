@@ -36,7 +36,9 @@
 ## Usage: OUT=output_v5 ./run_multiverse.sh        (optional: MV_STEPS="1 2 3", MV_MODELS="A A_lead1 B C A_dispwt B_dispwt C_dispwt A_dropcoal B_dropcoal C_dropcoal A_leadonly A_leadentry", MV_WINDOWS="0 1 2 3 4 5 6", MV_MAX_CELLS=0)
 set -euo pipefail
 cd "$(dirname "$0")"; source config.sh
-O="${OUT:-output_init}"; S2=$O/stage2; MV=$O/multiverse; mkdir -p $MV/{dumps,sweep,summary,logs}
+## MV_DIR (GPT G-048 / G-049): the multiverse folder, default $OUT/multiverse; a mechanics check sets its own (e.g. $OUT/multiverse_check) so it
+## never writes to, or is blocked by, the production folders
+O="${OUT:-output_init}"; S2=$O/stage2; MV="${MV_DIR:-$O/multiverse}"; mkdir -p $MV/{dumps,sweep,summary,logs}
 STEPS="${MV_STEPS:-1 2 3 4}"; MODELS="${MV_MODELS:-A A_lead1 B C A_dispwt B_dispwt C_dispwt A_dropcoal B_dropcoal C_dropcoal A_leadonly A_leadentry A_leadseq A_lead1n A_lead1n_dec A_lead1n_one}"
 ## PI 2026-12-19: the full sweep over every layer combination is A, B and C; the robustness frames (*_dispwt, *_dropcoal) run on the named
 ## measures only (the main book measure and its IGO-hyperedge counterpart), every window x sample

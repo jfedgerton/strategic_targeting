@@ -15,24 +15,34 @@ git fetch origin && git checkout targeting-multiverse-wip && git pull --ff-only
 git log --oneline -1          # expect the Dec 24 decision-grid commit or later
 ```
 
-## 2. Mechanics check (one window, the six book measures; about 15–20 min on 8 cores)
+## 2. Preflight: archive lead1n folders from older code (nothing is deleted)
+Sweep and staying-out folders are fingerprinted against the code that made them, so folders left by older code stop the run. List them, then move any that exist into a dated archive:
 ```
-OUT=output_v5 MV_STEPS="1 2 5 3" MV_MODELS="A_lead1n A_lead1n_one" MV_WINDOWS="1" MV_MAX_CELLS=2 \
-  MV_POS="positions_core_BOOKraw_ptadesta.rds" MV_SO_PAR=8 bash run_multiverse.sh
+MV=output_v5/multiverse; ls -d $MV/sweep/A_lead1n* $MV/sweep/A_leadseq $MV/stayout $MV/twoway_lead1n $MV/dumps/lead1n* $MV/dumps/leadseq* 2>/dev/null
+AR=$MV/archive_$(date +%Y%m%d_%H%M); mkdir -p $AR/sweep $AR/dumps
+for d in $MV/sweep/A_lead1n* $MV/sweep/A_leadseq; do [ -e "$d" ] && mv "$d" $AR/sweep/; done
+for d in $MV/stayout $MV/twoway_lead1n; do [ -e "$d" ] && mv "$d" $AR/; done
+for f in $MV/dumps/lead1n* $MV/dumps/leadseq*; do [ -e "$f" ] && mv "$f" $AR/dumps/; done
+ls $AR
+```
+The earlier models (A, B, C and their frames) are left in place.
+
+## 3. Mechanics check in its own folder (one window, the six book measures; about 15–20 min)
+`MV_DIR` keeps the check out of the production folder, so it neither reads nor deletes production results. `CORES` caps the sweep's workers; `MV_SO_PAR` caps the staying-out processes.
+```
+OUT=output_v5 MV_DIR=output_v5/multiverse_check CORES=8 MV_SO_PAR=8 MV_STEPS="1 2 5 3" MV_MODELS="A_lead1n A_lead1n_one A_leadseq" \
+  MV_WINDOWS="1" MV_MAX_CELLS=2 MV_POS="positions_core_BOOKraw_ptadesta.rds" bash run_multiverse.sh
 ```
 Expect `S2_SWEEP_DONE`, `STAYOUT_SUMMARY` and `CONSISTENCY_DONE`. Check these cells:
-- **Between targets, main measure, w1, fmid** (`sweep/A_lead1n/w1_fmid/cells_*.csv`, coal−bil): S1NF material 1.10, diagonal 2.19, interaction −0.69. S1NFD (dispute SE) material SE 0.46.
+- **Between targets, main measure, w1, fmid** (`multiverse_check/sweep/A_lead1n/w1_fmid/cells_*.csv`, coal−bil): S1NF material 1.10, diagonal 2.19, interaction −0.69. S1NFD (dispute SE) material SE 0.46.
 - **Between targets, drop dispute 31** (`A_lead1n_o-drop31`): material 0.99, diagonal 1.94, interaction −0.63.
-- **Staying out, main tier** (`summary/stayout_all.csv`, `config` = `t-each_w-unit_d-none_c-full_r0.25`): material 1.12, diagonal 2.31, interaction −0.58.
+- **Staying out, main tier** (`multiverse_check/summary/stayout_all.csv`, `config` = `t-each_w-unit_d-none_c-full_r0.25`): material 1.19, diagonal 2.40, interaction −0.56.
 
-Then delete the check's folders, so the full run starts clean:
-```
-rm -rf output_v5/multiverse/sweep/A_lead1n output_v5/multiverse/sweep/A_lead1n_o-* output_v5/multiverse/stayout
-```
+The check folder is separate, so delete only it afterwards: `rm -rf output_v5/multiverse_check`.
 
-## 3. Full run of the decision grid (resumable, so rerun the same command after a stop)
+## 4. Full run of the decision grid (resumable, so rerun the same command after a stop)
 ```
-OUT=output_v5 MV_STEPS="1 2 4 5 3" MV_MODELS="A_lead1n A_lead1n_dec A_lead1n_one A_leadseq" MV_SO_PAR=12 bash run_multiverse.sh
+OUT=output_v5 CORES=16 MV_SO_PAR=12 MV_STEPS="1 2 4 5 3" MV_MODELS="A_lead1n A_lead1n_dec A_lead1n_one A_leadseq" bash run_multiverse.sh
 ```
 - **Step 1** builds the lead1n dumps and the `leadseq` dumps. In `leadseq`, every COW originator is a decision, weighted 1/(states already on the side + states entering that month).
 - **Step 2** runs the between-target model:
@@ -48,7 +58,7 @@ OUT=output_v5 MV_STEPS="1 2 4 5 3" MV_MODELS="A_lead1n A_lead1n_dec A_lead1n_one
 
 Random co-starter draws are off by default. To add them, set `MV_TIE_SEEDS="123 124 125 126 127 128 129 130 131 132"`.
 
-## 4. Main-model paper run
+## 5. Main-model paper run
 ```
 OUT=output_v5 MAIN_FRAME=lead1n P_STEPS="10" bash run_paper.sh
 ```
