@@ -79,7 +79,7 @@ ZC <- c("contig", "lcap", "tdem", "demx", "ally", "tmaj", "majx", "mid1", "lprio
 ## PI 2026-12-24: rivalry TYPE by mode (main staying-out model): spatial, positional and other-only strategic rivalry with the target, each
 ## with its own coefficient for attacking alone and for attacking in a coalition (the "why coalition vs solo" terms); --rivalry=0 drops them
 ## (other-only rivalry, ideological or interventionary: 1 coalition decision, so one shared coefficient, not by mode)
-RVC <- character(0); RVM <- character(0); if (RIV == "1" && CTRL == "full") { DY <- add_rival_tm1(DY, ty = "ty"); RVC <- c("rival_spatial", "rival_positional", "rival_other"); RVM <- c("rival_spatial", "rival_positional"); ZC <- c(ZC, "rival_other") }
+RVC <- character(0); RVM <- character(0); if (RIV == "1" && CTRL == "full") { DY <- add_rival_tm1(DY, ty = "ty"); RVC <- "rival_tm1"; ZC <- c(ZC, "rival_tm1") }   # PI 2026-12-24: rivalry as one shared control (not by mode or type)
 ZF <- if (CTRL == "full") ZC else character(0)
 SY <- DY[, .(Mi = Mi[1], Ri = Ri[1], maj_i = maj_i[1], dem_i = dem_i[1], mid_any = as.integer(any(mid_tm1 == 1L)), sys_t = sys_i_t[1]), by = .(c1, yr)]
 SY[, `:=`(Rz = (Ri - mean(Ri)) / sd(Ri), lnsys = log(.N)), by = yr]
