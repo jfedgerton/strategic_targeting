@@ -31,8 +31,8 @@ TRUE = {
          "tie": {"A": 0.80, "B": 0.90, "O": 0.80}},
 }
 ## rung-1 truth (my picks): grand mean, per-term role spread, role scales (solo = 1); role deviations drawn once with seed 123
-BETA_BAR = np.array([0.50, -0.10, -0.20, -0.04, 0.10]); TAU = np.array([0.30, 0.05, 0.25, 0.04, 0.15]); C = np.array([1.0, 1.2, 0.8, 1.0, 0.7])
-_Z = np.random.default_rng(123).normal(size=(5, 5)); BETA_ROLE = C[:, None] * (BETA_BAR[None, :] + TAU[None, :] * _Z)
+BETA_BAR = np.array([0.50, -0.10, -0.20, -0.04, 0.10]); TAU = np.array([0.30, 0.05, 0.25, 0.04, 0.15]); CSCALE = np.array([1.0, 1.2, 0.8, 1.0, 0.7])
+_Z = np.random.default_rng(123).normal(size=(5, 5)); BETA_ROLE = CSCALE[:, None] * (BETA_BAR[None, :] + TAU[None, :] * _Z)
 for i, g in enumerate(["bil", "coal"]): TRUE["s1"]["surf"][g] = list(BETA_ROLE[i])
 for i, o in enumerate(["A", "B", "O"]): TRUE["s2"]["surf"][o] = list(BETA_ROLE[2 + i])
 N_SY, J, K, RATE1 = 6000, 60, 20, 0.25
@@ -118,7 +118,7 @@ for rep in range(NREP):
     names = n1 + n2[:-3] + n2[-3:]; truth = t1 + t2
     hp = [f"beta_bar[{k + 1}]" for k in range(5)] + [f"tau[{k + 1}]" for k in range(5)] + [f"c[{k + 1}]" for k in range(1, 5)]
     pars = pars + hp; names = names + [f"bbar_{s_}" for s_ in SURF] + [f"tau_{s_}" for s_ in SURF] + ["c_coal", "c_A", "c_B", "c_O"]
-    truth = truth + list(BETA_BAR) + list(TAU) + list(C[1:])
+    truth = truth + list(BETA_BAR) + list(TAU) + list(CSCALE[1:])
     res = pd.DataFrame({"rep": rep, "term": names, "truth": truth, "mean": sm.loc[pars, "Mean"].values,
                         "lo": sm.loc[pars, "2.5%"].values, "hi": sm.loc[pars, "97.5%"].values,
                         "rhat": sm.loc[pars, "R_hat"].values, "ess_bulk": sm.loc[pars].filter(like="ESS_bulk").iloc[:, 0].values})
