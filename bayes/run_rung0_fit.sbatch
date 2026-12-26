@@ -1,0 +1,14 @@
+#!/bin/bash
+#SBATCH --job-name=bayes_r0fit
+#SBATCH --account=jfe4_cr_default
+#SBATCH --partition=basic
+#SBATCH --ntasks=1
+#SBATCH --cpus-per-task=4
+#SBATCH --mem=16G
+#SBATCH --time=24:00:00
+#SBATCH --output=roar_logs/bayes_r0fit_%j.out
+## Rung-0 REAL-DATA Bayes fit. Plan gate: only after at least 70% of main-tier multiverse cells keep sign and significance. Submit from the repo root.
+set -euo pipefail
+source roar/env.sh; module load gcc/13.4.0
+export CMDSTAN=/storage/group/LiberalArts/default/jfe4_collab/strategic_targeting_joint/joint/cmdstan/cmdstan-2.38.0
+Rscript bayes/fit_rung0.R --in=bayes/out_rung0_fmid --chains=4 --iter=1000 --seed=123
