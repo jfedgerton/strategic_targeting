@@ -7,3 +7,6 @@ output_test*/
 stan/*.rds
 output_init/
 output_*/
+bayes/.venv/
+bayes/out_recovery/
+bayes/rung0
