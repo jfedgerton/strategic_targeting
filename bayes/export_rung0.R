@@ -24,9 +24,9 @@ say("R %s | data.table %s | survival %s | spec %s", getRversion(), packageVersio
 
 ## ---- stage 1: the main staying-out fit with --export (unit weights, rivalry on, raw gaps, all controls) -----------------------------------
 S1OUT <- file.path(OUT, "s1"); S1EXP <- file.path(OUT, "s1_export.rds")
-rc <- system2("Rscript", c("R/s1_stayout.R", paste0("--dump=", DUMPF), paste0("--positions=", POSF), paste0("--spec=", SPEC), paste0("--build=", BUILD),
+rc <- system2("Rscript", shQuote(c("R/s1_stayout.R", paste0("--dump=", DUMPF), paste0("--positions=", POSF), paste0("--spec=", SPEC), paste0("--build=", BUILD),
                            paste0("--dyads=", DYF), paste0("--exclude_dump=", EXF), paste0("--out=", S1OUT), "--costart_weight=unit", "--B=0",
-                           paste0("--seed=", SEED), paste0("--export=", S1EXP), paste0("--export_k=", EXK)))
+                           paste0("--seed=", SEED), paste0("--export=", S1EXP), paste0("--export_k=", EXK))))   # shQuote: system2 goes through the shell, and the spec holds "|"
 if (rc != 0L || !file.exists(S1EXP)) stop("R/s1_stayout.R failed (exit ", rc, "); see ", file.path(S1OUT, "s1_stayout.log"))
 E1 <- readRDS(S1EXP); X1 <- as.data.table(E1$X)
 stopifnot(identical(E1$opts$costart_weight, "unit"), X1[, sum(chosen), by = sid][, all(V1 == 1L)], X1[, uniqueN(wt), by = sid][, all(V1 == 1L)])
