@@ -11,3 +11,5 @@ bayes/.venv/
 bayes/out_recovery/
 bayes/rung0
 bayes/out_rung0_*/
+bayes/out_recovery_r1/
+bayes/rung1
