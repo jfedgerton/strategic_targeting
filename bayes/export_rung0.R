@@ -75,6 +75,10 @@ sd_ <- list(N1 = nrow(X1), K1 = length(COLS1), X1 = unname(as.matrix(X1[, ..COLS
             w2 = rep(1, sum(keep)), off2 = log(1 / RATE2), sA = sidx("A"), sB = sidx("B"), sO = sidx("O"),
             prior_sd = 2.5, prior_sd_int = 10, is_const1 = as.integer(grepl("^k_", COLS1)), use_s1 = 1L, use_s2 = 1L)
 stopifnot(!anyNA(sd_$X1), !anyNA(sd_$ZA), !anyNA(sd_$ZB), !anyNA(sd_$ZO), all(is.finite(sd_$off1)))
+## identifiers for rung 2a (Dec 27; bayes/fit_rung2a.R builds the state and dispute indices from these): the stage-1 decider (c1) and whether
+## the row is an attack row; the stage-2 candidate (ccode) and dispute (dispnum) of every kept row. Rung 0 ignores them.
+stopifnot(all(c("c1", "alt") %in% names(X1)), all(c("ccode", "dispnum") %in% names(M)), !anyNA(X1$c1), !anyNA(M$ccode[keep]), !anyNA(M$dispnum[keep]))
+ids <- list(s1_c1 = X1$c1, s1_att = as.integer(X1$alt > 0L), s2_ccode = M$ccode[keep], s2_disp = M$dispnum[keep])
 saveRDS(list(sd = sd_, cols1 = COLS1, ref1 = E1$b_sampled[COLS1], cols2 = F2$design, ref2 = ref2, spec = SPEC, build = BUILD, dump = basename(DUMPF),
-             rate2 = RATE2, seed = SEED, export_k = EXK, n2_full = nrow(M), stage1_opts = E1$opts), file.path(OUT, "rung0_standata.rds"))
+             rate2 = RATE2, seed = SEED, export_k = EXK, n2_full = nrow(M), stage1_opts = E1$opts, ids = ids), file.path(OUT, "rung0_standata.rds"))
 say("RUNG0_EXPORT_DONE -> %s", file.path(OUT, "rung0_standata.rds"))
