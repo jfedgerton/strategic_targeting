@@ -40,7 +40,13 @@ def world(rng):
     a = 0.4 * Ms - 0.3 * Rs + SIG_A * rng.normal(size=N_STATE)     # belligerence per STATE, correlated with its traits (confounding)
     b = 0.5 * M - 0.4 * R + SIG_B * rng.normal(size=SE)            # attractiveness correlated with traits
     sM, sR = np.sqrt(2) * M.std(), np.sqrt(2) * R.std()           # SD of a difference of two independent draws
-    return dict(SE=SE, era=era, state=state, Ms=Ms, Rs=Rs, M=M, R=R, a=a, b=b, sM=sM, sR=sR)
+    ## Dec 27: b_eff in the model is orthogonal to target (1, M, R), so the model estimates TOTAL surfaces (structural + the linear part of b
+    ## that moves into dM, dR via Mj = Mi - sM*dM, Rj = Ri - sR*dR). The DGP's structural surfaces are set so that the TOTAL surfaces equal the
+    ## hierarchical BETA_ROLE draw; beta_bar, tau and c then keep their meaning as truths.
+    cb = np.linalg.lstsq(np.c_[np.ones(SE), M, R], b, rcond=None)[0]; BDGP = BETA_ROLE.copy()
+    BDGP[:2, 0] += cb[1] * sM; BDGP[:2, 2] += cb[2] * sR
+    for r, k in ((2, "A"), (4, "O")): BDGP[r, 0] += LAM[k] * cb[1] * sM; BDGP[r, 2] += LAM[k] * cb[2] * sR
+    return dict(SE=SE, era=era, state=state, Ms=Ms, Rs=Rs, M=M, R=R, a=a, b=b, sM=sM, sR=sR, BDGP=BDGP)
 
 def stage1(rng, W):
     era, M, R = W["era"], W["M"], W["R"]
@@ -48,7 +54,7 @@ def stage1(rng, W):
     tg = np.stack([rng.choice(np.where((era == era[s]) & (np.arange(W["SE"]) != s))[0], J, replace=False) for s in send])
     dM = (M[send][:, None] - M[tg]) / W["sM"]; dR = (R[send][:, None] - R[tg]) / W["sR"]; S = surf(dM, dR)
     Z = rng.normal(size=(N_SY, J, 2)); zc = Z @ np.array(LAMZ)
-    U = {g: K_MODE[g] + MI[g] * M[send][:, None] + S @ BETA_ROLE[i] + zc + W["a"][W["state"][send]][:, None] + W["b"][tg] for i, g in enumerate(("bil", "coal"))}
+    U = {g: K_MODE[g] + MI[g] * M[send][:, None] + S @ W["BDGP"][i] + zc + W["a"][W["state"][send]][:, None] + W["b"][tg] for i, g in enumerate(("bil", "coal"))}
     allU = np.concatenate([np.zeros((N_SY, 1)), U["bil"], U["coal"]], axis=1)
     p = np.exp(allU - allU.max(1, keepdims=True)); p /= p.sum(1, keepdims=True)
     ch = (rng.random((N_SY, 1)) > p.cumsum(1)).sum(1); war = ch > 0
@@ -66,22 +72,18 @@ def stage1(rng, W):
     ## Mundlak means over attack rows: sender and target-era means of dR, dM2, dR2, dMR; the target-era mean of dM is added below (Dec 26 fix)
     att = R1["mode"] >= 0
     R1["send"] = W["state"][R1["send"].values]                     # sender = state from here on
-    for who in ("send", "targ"):
+    for who in ("send",):                                           # Dec 27: target-side Mundlak dropped; b_eff is orthogonal to target M, R instead
         mu = R1[att].groupby(who)[["dR", "dM2", "dR2", "dMR"]].mean()
         for v in ["dR", "dM2", "dR2", "dMR"]:
             R1[f"mu_{who}_{v}"] = np.where(att, R1[who].map(mu[v]).fillna(0.0), 0.0)
     ## design columns: k_bil k_coal Mi_bil Mi_coal surf_bil(5) surf_coal(5) Z1 Z2 Mundlak(8)
-    MDM = not os.environ.get("R2_NOMDM")                             # target-era mean of dM as a Mundlak column (default on; R2_NOMDM=1 turns it off)
-    if MDM: R1["mu_targ_dM"] = np.where(att, R1["targ"].map(R1[att].groupby("targ")["dM"].mean()).fillna(0.0), 0.0)
-    K1 = 25 if MDM else 24
+    K1 = 20
     X = np.zeros((len(R1), K1))
     for gi in (0, 1):
         m = (R1["mode"] == gi).values
         X[m, gi] = 1; X[m, 2 + gi] = R1.loc[m, "Mi"]; X[m, 4 + 5 * gi: 9 + 5 * gi] = R1.loc[m, SURF].values
     X[:, 14:16] = R1[["Z1", "Z2"]].values
-    X[:, 16:24] = R1[[f"mu_{w}_{v}" for w in ("send", "targ") for v in ["dR", "dM2", "dR2", "dMR"]]].values
-    if MDM: X[:, 24] = R1["mu_targ_dM"].values
-    if os.environ.get("R2_NOMUND"): X[:, 16:24] = np.random.default_rng(1).normal(size=(len(R1), 8)) * 1e-3   # diagnostic: Mundlak columns off (tiny noise keeps the rank)
+    X[:, 16:20] = R1[[f"mu_send_{v}" for v in ["dR", "dM2", "dR2", "dMR"]]].values
     R1["r"] = np.arange(1, len(R1) + 1)
     G = R1.groupby("g").agg(g_start=("r", "min"), g_end=("r", "max"))
     G["g_ch"] = R1[R1.chosen == 1].groupby("g").r.first(); G["w1"] = [wstr[i] for i in G.index]
@@ -107,10 +109,10 @@ def stage2(rng, W):
         for m in range(1, ndur + 1):
             for c in np.where(active)[0]:
                 sA, sB = surf(*gB[c]), surf(*gA[c]); com = LAM["a"] * W["a"][W["state"][cands[c]]] + eta[d]
-                uA = A_CONST["A"] + sA @ BETA_ROLE[2] + TIE["A"] * tieA[c] + com + LAM["A"] * bbar
-                uB = A_CONST["B"] + sB @ BETA_ROLE[3] + TIE["B"] * tieB[c] + com + LAM["B"] * bbar
+                uA = A_CONST["A"] + sA @ W["BDGP"][2] + TIE["A"] * tieA[c] + com + LAM["A"] * bbar
+                uB = A_CONST["B"] + sB @ W["BDGP"][3] + TIE["B"] * tieB[c] + com + LAM["B"] * bbar
                 avO = int(m == 1 and likely[c])
-                uO = A_CONST["O"] + sA @ BETA_ROLE[4] + TIE["O"] * tieA[c] + com + LAM["O"] * bbar if avO else -np.inf
+                uO = A_CONST["O"] + sA @ W["BDGP"][4] + TIE["O"] * tieA[c] + com + LAM["O"] * bbar if avO else -np.inf
                 v = np.array([0, uA, uB, uO]); pr = np.exp(v - v.max()); pr /= pr.sum(); y = int(rng.choice(4, p=pr))
                 rows.append((d, cands[c], y, avO, *sA, tieA[c], *sB, tieB[c]))
                 if y > 0: active[c] = False
@@ -135,13 +137,16 @@ for rep in range(NREP):
     seed = 123 + rep; rng = np.random.default_rng(seed); t0 = time.time()
     W = world(rng); d1, i1 = stage1(rng, W); d2, i2 = stage2(rng, W)
     data = {**d1, **d2, "SE": W["SE"], "NS": N_STATE, "prior_sd": 2.5, "prior_sd_int": 10.0, "use_s1": 1, "use_s2": 0 if os.environ.get("R2_S1ONLY") else 1,
-            "sd_bar": 1.0, "sd_tau": 0.5, "sd_logc": 0.5, "sd_re": 1.0}
+            "sd_bar": 1.0, "sd_tau": 0.5, "sd_logc": 0.5, "sd_re": 1.0,
+            "KQ": 3, "Qb": np.linalg.qr(np.c_[np.ones(W["SE"]), W["M"], W["R"]])[0]}
     print(f"rep {rep} seed {seed}: stage 1 {i1}; stage 2 {i2}", flush=True)
     fit = model.sample(data=data, chains=4, parallel_chains=4, iter_warmup=ITER, iter_sampling=ITER, seed=seed, show_progress=False, adapt_delta=0.95)
     sm = fit.summary(percentiles=(2.5, 50, 97.5))
     ## truth for sig_*: SD of the true effects net of their linear projection on (M, R) -- the part the random effect must carry
     def net_sd(x, M_, R_): Xm = np.c_[np.ones(len(x)), M_, R_]; return float(np.std(x - Xm @ np.linalg.lstsq(Xm, x, rcond=None)[0]))
-    rows = [(f"{g}_{s}", f"beta_role[{r + 1},{t + 1}]", BETA_ROLE[r, t]) for r, g in enumerate(["bil", "coal", "A", "B", "O"]) for t, s in enumerate(SURF)]
+    ## Dec 27: b_eff is orthogonal to target (1, M, R), so the stage-1 dM and dR slopes are TOTAL effects: Mj = Mi - sM*dM, Rj = Ri - sR*dR
+    TRUE = BETA_ROLE                                                 # total surfaces (see world())
+    rows = [(f"{g}_{s}", f"beta_role[{r + 1},{t + 1}]", TRUE[r, t]) for r, g in enumerate(["bil", "coal", "A", "B", "O"]) for t, s in enumerate(SURF)]
     rows += [(f"bbar_{s}", f"beta_bar[{t + 1}]", BETA_BAR[t]) for t, s in enumerate(SURF)]
     rows += [(f"tau_{s}", f"tau[{t + 1}]", TAU[t]) for t, s in enumerate(SURF)]
     rows += [(n, f"c[{k + 1}]", CSCALE[k]) for k, n in [(1, "c_coal"), (2, "c_A"), (3, "c_B"), (4, "c_O")]]
@@ -151,7 +156,7 @@ for rep in range(NREP):
                          "rhat": sm.loc[p, "R_hat"], "ess_bulk": sm.loc[p].filter(like="ESS_bulk").iloc[0]} for n, p, tv in rows])
     ## the headline contrast: coalition - solo surface at the diagonal (dM = -1, dR = +1)
     dr = fit.draws_pd(vars=["beta_role"]); cb = np.array([[dr[f"beta_role[{r},{t}]"] for t in range(1, 6)] for r in (1, 2)])
-    diag = (cb[1] - cb[0]).T @ np.array([-1, 1, 1, 1, -1]); true_diag = (BETA_ROLE[1] - BETA_ROLE[0]) @ np.array([-1, 1, 1, 1, -1])
+    diag = (cb[1] - cb[0]).T @ np.array([-1, 1, 1, 1, -1]); true_diag = (TRUE[1] - TRUE[0]) @ np.array([-1, 1, 1, 1, -1])
     res = pd.concat([res, pd.DataFrame([{"rep": rep, "term": "coal-bil diagonal", "truth": true_diag, "mean": diag.mean(), "lo": np.quantile(diag, .025),
                                           "hi": np.quantile(diag, .975), "rhat": np.nan, "ess_bulk": np.nan}])])
     res["covered"] = (res.lo <= res.truth) & (res.truth <= res.hi); res["z"] = (res["mean"] - res.truth) / ((res.hi - res.lo) / 3.92)

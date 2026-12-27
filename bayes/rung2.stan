@@ -6,7 +6,7 @@
 //   eta[d] stage-2 dispute effect shared across the join options (the war's overall pull; must be in before lam_* are read, Dec 21 lesson).
 //   Mundlak means of the gaps by sender-era and target-era enter as ordinary columns of X1 / Z* (built in data prep), so a and b are not
 //   asked to carry the between-state part of the surface. No stage-1 dispute effect (only the chosen option has a dispute).
-//   All effects non-centred; sd ~ half-N(0, sd_re); loadings ~ N(0, 1).
+//   All effects non-centred; sd ~ half-N(0, sd_re); loadings ~ N(0, 1); lam_a > 0 (sign set: belligerent states also join more; Dec 27 fix for sign flips).
 // The rung-1 pooled surfaces follow unchanged.
 // Rung 1 of the Bayes ladder (plan doc "Bayes plan: hierarchical targeting surfaces with a grand mean", Dec 25 2026).
 // Same likelihood and data as rung 0 (bayes/rung0.stan). Only the five surface coefficients of each role are pooled:
@@ -45,6 +45,7 @@ data {
   int<lower=1> D2; array[N2] int<lower=1, upper=D2> s2_disp;
   int<lower=1> NT; array[D2] int<lower=1> dt_start; array[D2] int<lower=0> dt_end; array[NT] int<lower=1, upper=SE> dt_idx;  // dispute -> target state-eras
   real<lower=0> sd_re;
+  int<lower=0> KQ; matrix[SE, KQ] Qb;                    // orthonormal basis of target-level covariates (1, M, R); b_eff is kept orthogonal to it
 }
 transformed data {
   // six gap points (dM, dR): M-1, M+1, R-1, R+1, diagonal (-1, +1), MR (+1, +1)
@@ -65,10 +66,11 @@ parameters {
   vector[n1] b1_ns; vector[nA] gA_ns; vector[nB] gB_ns; vector[nO] gO_ns;
   real aA; real aB; real aO;
   vector[NS] za; vector[SE] zb; vector[D2] ze; real<lower=0> sig_a; real<lower=0> sig_b; real<lower=0> sig_e;
-  real lam_a; real lam_A; real lam_B; real lam_O;
+  real<lower=0> lam_a; real lam_A; real lam_B; real lam_O;
 }
 transformed parameters {
-  vector[NS] a_eff = sig_a * za; vector[SE] b_eff = sig_b * zb; vector[D2] e_eff = sig_e * ze;
+  vector[NS] a_eff = sig_a * za; vector[SE] b_eff = sig_b * (KQ > 0 ? zb - Qb * (Qb' * zb) : zb);  // Dec 27: orthogonal to target M, R -> dM, dR are total effects
+  vector[D2] e_eff = sig_e * ze;
   vector[D2] bbar;
   for (d in 1:D2) bbar[d] = dt_end[d] >= dt_start[d] ? mean(b_eff[dt_idx[dt_start[d]:dt_end[d]]]) : 0;
   vector[5] c = append_row(1, exp(logc));
