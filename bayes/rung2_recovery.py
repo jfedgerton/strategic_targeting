@@ -63,7 +63,7 @@ def stage1(rng, W):
             for j in js: rows.append((i, send[i], tg[i, j], gi, int(j == chj), np.log(J / K), *S[i, j], *Z[i, j], M[send[i]]))
     R1 = pd.DataFrame(rows, columns=["g", "send", "targ", "mode", "chosen", "off"] + SURF + ["Z1", "Z2", "Mi"])
     wstr = {i: (1.0 if war[i] else 1.0 / RATE1) for i in np.where(keep)[0]}
-    ## Mundlak means over attack rows: sender-era and target-era means of the gap terms not already spanned by Mi and dM (dR, dM2, dR2, dMR)
+    ## Mundlak means over attack rows: sender and target-era means of dR, dM2, dR2, dMR; the target-era mean of dM is added below (Dec 26 fix)
     att = R1["mode"] >= 0
     R1["send"] = W["state"][R1["send"].values]                     # sender = state from here on
     for who in ("send", "targ"):
@@ -71,20 +71,24 @@ def stage1(rng, W):
         for v in ["dR", "dM2", "dR2", "dMR"]:
             R1[f"mu_{who}_{v}"] = np.where(att, R1[who].map(mu[v]).fillna(0.0), 0.0)
     ## design columns: k_bil k_coal Mi_bil Mi_coal surf_bil(5) surf_coal(5) Z1 Z2 Mundlak(8)
-    X = np.zeros((len(R1), 24))
+    MDM = not os.environ.get("R2_NOMDM")                             # target-era mean of dM as a Mundlak column (default on; R2_NOMDM=1 turns it off)
+    if MDM: R1["mu_targ_dM"] = np.where(att, R1["targ"].map(R1[att].groupby("targ")["dM"].mean()).fillna(0.0), 0.0)
+    K1 = 25 if MDM else 24
+    X = np.zeros((len(R1), K1))
     for gi in (0, 1):
         m = (R1["mode"] == gi).values
         X[m, gi] = 1; X[m, 2 + gi] = R1.loc[m, "Mi"]; X[m, 4 + 5 * gi: 9 + 5 * gi] = R1.loc[m, SURF].values
     X[:, 14:16] = R1[["Z1", "Z2"]].values
     X[:, 16:24] = R1[[f"mu_{w}_{v}" for w in ("send", "targ") for v in ["dR", "dM2", "dR2", "dMR"]]].values
+    if MDM: X[:, 24] = R1["mu_targ_dM"].values
     if os.environ.get("R2_NOMUND"): X[:, 16:24] = np.random.default_rng(1).normal(size=(len(R1), 8)) * 1e-3   # diagnostic: Mundlak columns off (tiny noise keeps the rank)
     R1["r"] = np.arange(1, len(R1) + 1)
     G = R1.groupby("g").agg(g_start=("r", "min"), g_end=("r", "max"))
     G["g_ch"] = R1[R1.chosen == 1].groupby("g").r.first(); G["w1"] = [wstr[i] for i in G.index]
     assert G.g_ch.notna().all() and np.linalg.matrix_rank(X) == X.shape[1], "stage-1 design rank deficient"
     info = {"n_war": int(war.sum()), "n_coal": int((ch > J).sum()), "n_strata": len(G), "n_rows": len(R1)}
-    d = dict(N1=len(R1), K1=24, X1=X, off1=R1.off.values, G1=len(G), g_start=G.g_start.tolist(), g_end=G.g_end.tolist(),
-             g_ch=G.g_ch.astype(int).tolist(), w1=G.w1.tolist(), sI=[[5, 6, 7, 8, 9], [10, 11, 12, 13, 14]], is_const1=[1, 1] + [0] * 22,
+    d = dict(N1=len(R1), K1=K1, X1=X, off1=R1.off.values, G1=len(G), g_start=G.g_start.tolist(), g_end=G.g_end.tolist(),
+             g_ch=G.g_ch.astype(int).tolist(), w1=G.w1.tolist(), sI=[[5, 6, 7, 8, 9], [10, 11, 12, 13, 14]], is_const1=[1, 1] + [0] * (K1 - 2),
              s1_send=(R1.send + 1).astype(int).tolist(), s1_targ=np.where(R1.targ >= 0, R1.targ + 1, 0).tolist())
     return d, info
 
