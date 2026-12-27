@@ -78,7 +78,7 @@ stopifnot(!anyNA(sd_$X1), !anyNA(sd_$ZA), !anyNA(sd_$ZB), !anyNA(sd_$ZO), all(is
 ## identifiers for rung 2a (Dec 27; bayes/fit_rung2a.R builds the state and dispute indices from these): the stage-1 decider (c1) and whether
 ## the row is an attack row; the stage-2 candidate (ccode) and dispute (dispnum) of every kept row. Rung 0 ignores them.
 stopifnot(all(c("c1", "alt") %in% names(X1)), all(c("ccode", "dispnum") %in% names(M)), !anyNA(X1$c1), !anyNA(M$ccode[keep]), !anyNA(M$dispnum[keep]))
-ids <- list(s1_c1 = X1$c1, s1_att = as.integer(X1$alt > 0L), s2_ccode = M$ccode[keep], s2_disp = M$dispnum[keep])
+ids <- list(s1_c1 = X1$c1, s1_att = as.integer(X1$alt > 0L), s1_c2 = X1$c2, s1_yr = X1$yr, s2_ccode = M$ccode[keep], s2_disp = M$dispnum[keep])   # s1_c2 / s1_yr: target and year (rung 2b target effect; c2 = 0 on the stay-out row)
 saveRDS(list(sd = sd_, cols1 = COLS1, ref1 = E1$b_sampled[COLS1], cols2 = F2$design, ref2 = ref2, spec = SPEC, build = BUILD, dump = basename(DUMPF),
              rate2 = RATE2, seed = SEED, export_k = EXK, n2_full = nrow(M), stage1_opts = E1$opts, ids = ids), file.path(OUT, "rung0_standata.rds"))
 say("RUNG0_EXPORT_DONE -> %s", file.path(OUT, "rung0_standata.rds"))
