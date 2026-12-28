@@ -37,7 +37,11 @@ walds = {"W_coal_solo": REF["W_coal_solo"], "W_A_B": FP["wald"]["H1_A_B"]["stat"
 ## (reference refit with the simulation's estimator) and the realized-gap shares. Stage-2 coefficients are scored on sign and one-sided
 ## significance only; stage-2 Walds are reported, not scored.
 STAGE2_COEF = [k for k in obs if k.startswith("H3_") and not k.startswith("H3_abs")]
-pts = [k for k in obs if k not in STAGE2_COEF]
+## the approved plan reports the realized-gap ("absolute terms") parts as a check against the null control, not as scored fingerprints:
+## they depend on who initiates (the shell's initiator draw), and the positive control misses them (Dec 28 run). So the joint test and
+## n_plausible use the stage-1 contrasts only; realized parts keep their predictive p as a reported check.
+REALIZED = [k for k in obs if "_abs" in k]
+pts = [k for k in obs if k not in STAGE2_COEF and k not in REALIZED]
 
 rows = []
 for f in sorted(glob.glob(os.path.join(a.sims, "*.csv"))):
@@ -45,11 +49,11 @@ for f in sorted(glob.glob(os.path.join(a.sims, "*.csv"))):
     assert R >= 20, f"{name}: only {R} replicates"
     row = dict(entry=name, reps=R, coal_share=S.coal_share.mean(), joiners_per_war=S.joiners_per_war.mean(), war_rate=S.war_rate.mean(),
                concession=S.concession.mean())
-    for k in pts + STAGE2_COEF + list(walds):
+    for k in pts + REALIZED + STAGE2_COEF + list(walds):
         x = S[k].to_numpy(float); m, sd = np.nanmean(x), np.nanstd(x, ddof=1)
         o = obs.get(k, walds.get(k))
         row[f"{k}_sim"] = m
-        if k in pts:
+        if k in pts or k in REALIZED:
             row[f"{k}_p"] = float(2 * norm_sf(abs(o - m) / sd)) if sd > 0 else np.nan
         elif k in walds:   # audit 13: empirical rank p for the skewed Wald statistics
             row[f"{k}_p"] = float((1 + np.sum(x >= o)) / (len(x) + 1))
