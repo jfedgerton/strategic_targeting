@@ -31,6 +31,9 @@ Joining (each war, one round, after onset)
 Spoils dilution (--kappa, Dec 28): joiner spoils share (cap_k / (cap_side + cap_k)) ** KAPPA; main 0.5; 1 = proportional (bt.jp_th), 0 = fixed.
 Calibration (Dec 28): FC and A0 by alternating bisection at CENTRAL (SUB 0 and 1 pooled, 10 worlds, seed 123 + 1e6), per KAPPA.
 Sweep: Latin hypercube over RHO U(0, 0.9), GD U(1, 3), S U(1/30, 1) with C fixed at 0.1 (only S/C matters); each draw with SUB 0 and 1.
+Coalition mechanisms (--mech, Dec 28; one at a time, each recalibrated): base = formation cost FC C eff_i (scales with i's
+strength); a = leading takes capacity, cost FC C mean(eff) exp(-(Mz_i + Rstd_i)/2); b = partners share war costs (i pays share sh
+of cA) and i keeps the whole prize, base formation cost; c = fixed prize S mean(cap), base formation cost.
 Audit fixes (Dec 28, v2): demand clipped to [P pi, P pi + 2 cB] (was [0, pi]); every strength term in eff units (prize stays raw
 capability) and no second relational boost in joining; joiners' tie alignment reported against the share of potential joiners more
 tied to that side; joining has its own random stream (war-side output identical across KAPPA); FC and A0 calibrated once each;
@@ -51,6 +54,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import bt  # noqa: E402  (tul, jp_th)
 
 C_FIX = 0.10
+MECH = "base"   # coalition mechanism (PI Dec 28: try each separately): base | a | b | c; see the module docstring
 FIX = dict(N=30, ROUNDS=20, LAM=0.5, CL=0.1, V0=4.0, KAPPA=0.5)
 # calibrated nuisance settings (calibrate() below; at the sweep's central setting, own seed): coalition formation cost FC
 # (in units of the initiator's own war cost C * cap_i) -> coalition share of wars 0.11; joining intercept A0 -> joiners per war 0.56
@@ -110,12 +114,25 @@ def run_draw(par, sub, seed, keep_rows=False, kappa=None, fc=None, a0=None):
         EA = Cm - W * eff[None, :]; EB = Cm.T - W * eff[:, None]   # drop k = j (EA) and k = i (EB)
         EA = np.maximum(EA, 0); EB = np.maximum(EB, 0)
         capi, capj = cap[:, None], cap[None, :]; effi, effj = eff[:, None], eff[None, :]
-        pi = par["S"] * np.broadcast_to(capj, (n, n)); cA = par["C"] * (effj + EB)   # prize in raw capability; strength terms in eff
+        if MECH == "c":   # (c) fixed prize: the issue is worth the same whoever holds it (mean capability of the round)
+            pi = np.full((n, n), par["S"] * cap.mean())
+        else:
+            pi = par["S"] * np.broadcast_to(capj, (n, n))
+        cA = par["C"] * (effj + EB)   # prize in raw capability; strength terms in eff
         Ps = bt.tul(effi, effj + EB, gd); Pc = bt.tul(effi + EA, effj + EB, gd)
         EUs, ds, pWs = eu_fearon(Ps, pi, cA, par["C"] * effi)
         sh = effi / (effi + EA)
-        EUc0, dc, pWc = eu_fearon(Pc, pi, cA, par["C"] * (effi + EA))   # i's spoils and costs: share sh of the coalition's
-        EUc = sh * EUc0 - fc * par["C"] * effi          # coalition formation cost
+        if MECH == "b":   # (b) partners share the war cost; i keeps the whole prize
+            EUc0, dc, pWc = eu_fearon(Pc, pi, cA * sh, par["C"] * (effi + EA))
+            EUc = EUc0 - fc * par["C"] * effi
+        else:
+            EUc0, dc, pWc = eu_fearon(Pc, pi, cA, par["C"] * (effi + EA))   # i's spoils and costs: share sh of the coalition's
+            EUc = sh * EUc0
+            if MECH == "a":   # (a) leading takes capacity: coordination is cheaper for strong and well-tied initiators
+                Mz = (M - M.mean()) / M.std()
+                EUc = EUc - fc * par["C"] * eff.mean() * np.exp(-(Mz + Rstd) / 2)[:, None]
+            else:
+                EUc = EUc - fc * par["C"] * effi          # base: formation cost scales with i's own strength
         EUs[~off] = -np.inf; EUc[~off] = -np.inf
         sdM, sdR = M.std(), R.std()
         dM = (M[:, None] - M[None, :]) / sdM; dR = (R[:, None] - R[None, :]) / sdR
@@ -186,7 +203,9 @@ def calibrate(seed, n_worlds=10, steps=14):
         w = pd.concat([run_draw(pd.Series(CENTRAL), sub, seed + 10 ** 6 + r, fc=fc, a0=a0)[0] for r in range(n_worlds) for sub in (0, 1)])
         return w.coal.mean(), (w.n_A + w.n_B).mean()
     lo, hi = 0.0, 50.0
-    assert stats(lo, 0.0)[0] > TARGETS["coal_share"] > stats(hi, 0.0)[0], "FC bracket fails"
+    while stats(hi, 0.0)[0] > TARGETS["coal_share"] and hi < 1e5:   # widen the bracket if coalitions are still too common
+        lo, hi = hi, hi * 4
+    assert stats(lo, 0.0)[0] > TARGETS["coal_share"] > stats(hi, 0.0)[0], f"FC bracket fails (hi {hi})"
     for _ in range(steps):
         fc = (lo + hi) / 2; lo, hi = (fc, hi) if stats(fc, 0.0)[0] > TARGETS["coal_share"] else (lo, fc)
     fc = (lo + hi) / 2
@@ -206,10 +225,11 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--draws", type=int, default=2000); ap.add_argument("--seed", type=int, default=123)
     ap.add_argument("--out", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "out"))
+    ap.add_argument("--mech", default="base", choices=["base", "a", "b", "c"])
     ap.add_argument("--kappa", type=float, default=FIX["KAPPA"], help="spoils dilution: 1 proportional (bt.jp_th), 0 fixed prize per joiner")
     ap.add_argument("--keep", type=int, default=100, help="draws whose war rows are kept for the estimator check")
     a = ap.parse_args(); os.makedirs(a.out, exist_ok=True)
-    FIX["KAPPA"] = a.kappa
+    FIX["KAPPA"] = a.kappa; MECH = a.mech
     CAL["FC"], CAL["A0"] = calibrate(a.seed)            # recalibrated for each KAPPA (joiner payoffs change with it)
     rng = np.random.default_rng(a.seed); grid = lhs(a.draws, rng); grid.insert(0, "draw", np.arange(a.draws))
     grid.to_csv(f"{a.out}/fearon_grid.csv", index=False)
@@ -218,7 +238,7 @@ if __name__ == "__main__":
         for sub in (0, 1):
             try:
                 wv, jv, cs = run_draw(g, sub, a.seed + int(g.draw))
-                s = summarise(wv, jv, cs); s.update(draw=int(g.draw), SUB=sub, KAPPA=a.kappa, FC=CAL["FC"], A0=CAL["A0"], status="ok")
+                s = summarise(wv, jv, cs); s.update(draw=int(g.draw), SUB=sub, KAPPA=a.kappa, MECH=a.mech, FC=CAL["FC"], A0=CAL["A0"], status="ok")
                 if g.draw < a.keep and len(wv):
                     keep.append(wv.assign(draw=int(g.draw), SUB=sub))
             except Exception as e:  # record failures, keep going
@@ -227,7 +247,7 @@ if __name__ == "__main__":
         if g.draw % 200 == 0:
             print(f"draw {int(g.draw)} ({time.time() - t0:.0f}s, fails {fails})", flush=True)
     res = grid.merge(pd.DataFrame(rows), on="draw")
-    tag = f"_v2_k{a.kappa:g}"
+    tag = f"_v2_k{a.kappa:g}" if a.mech == "base" else f"_v2_mech{a.mech}"
     res.to_csv(f"{a.out}/fearon_sweep{tag}.csv", index=False)
     if keep:
         pd.concat(keep).to_csv(f"{a.out}/fearon_wars_kept{tag}.csv", index=False)

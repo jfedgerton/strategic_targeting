@@ -3,8 +3,8 @@
   fig_H1ab_lines.png    H1a-b  coalition - solo utility along the strength gap, the embeddedness gap and the diagonal
   fig_H2ab_lines.png    H2a-b  each joiner role vs not joining, same three slices (facet grid: roles x slices)
   fig_H2c_ties.png      H2c    ties to the side joined and to the opposing side, by joiner role
-  fig_H1c_realized.png  H1c    wars actually fought: share against a weaker / less embedded target, solo vs coalition
-  fig_H2d_realized.png  H2d    joins actually made: share against a weaker / less embedded opponent, by joiner role
+  fig_H1c_realized.png  H1c    wars actually fought: share against a weaker / less embedded target, and the mean gaps, solo vs coalition
+  fig_H2d_realized.png  H2d    joins actually made: share against a weaker / less embedded opponent, and the mean gaps, by joiner role
 The surface maps (H1b, H2b as maps) are drawn by plot_surfaces.py.
 
 Inputs (this folder): surfaces_RUNG2C_{b,V}.csv (export_surfaces.R), ties_RUNG2C.csv (rung-2c posterior summaries of the stage-2
@@ -113,24 +113,46 @@ R = pd.read_csv(os.path.join(a.in_dir, "..", "realized", "realized_tests.csv"))
 assert set(R.measure) == {"weak", "lessemb"} and len(R) == 12
 
 
+G = pd.read_csv(os.path.join(a.in_dir, "..", "realized", "realized_gaps.csv"))   # realized_gaps.R: mean gaps, war-clustered 95% CIs
+
+
 def sharefig(stage, roles, fname, titles):
-    fig, axes = plt.subplots(1, 2, figsize=(7.2, 0.8 * len(roles) + 1.3), sharey=True, layout="constrained")
-    for ax, v in zip(axes, ["weak", "lessemb"]):
+    """Top row: share of choices against a weaker / less embedded opponent. Bottom row: mean gap (same direction, per SD of the
+    gap over all stage-1 alternatives), realized with war-clustered 95% CI, and the mean over the options available."""
+    fig, axes = plt.subplots(2, 2, figsize=(7.2, 2 * (0.8 * len(roles) + 0.9) + 0.6), sharey="row", layout="constrained")
+    for col, (v, dim) in enumerate([("weak", "material"), ("lessemb", "relational")]):
+        ax = axes[0, col]
         for j, (rl, short) in enumerate(roles):
             r = R[(R.stage == stage) & (R.role == rl) & (R.measure == v)]; assert len(r) == 1; r = r.iloc[0]
-            col = D2[j] if j < 3 else "#4D4D4D"; mk = MK[j] if j < 3 else "D"
-            ax.errorbar(r.share, j, xerr=[[r.share - r.lo], [r.hi - r.share]], fmt=mk, color=col, ms=6, capsize=3, lw=1.4,
+            c = D2[j] if j < 3 else "#4D4D4D"; mk = MK[j] if j < 3 else "D"
+            ax.errorbar(r.share, j, xerr=[[r.share - r.lo], [r.hi - r.share]], fmt=mk, color=c, ms=6, capsize=3, lw=1.4,
                         label="Realized (95%, war-clustered)" if j == 0 else None)
             if pd.notna(r.avail):
-                ax.plot(r.avail, j - 0.28, "D", mfc="white", mec="black", ms=5, label="Chance, given available options")
+                ax.plot(r.avail, j - 0.28, "D", mfc="white", mec="black", ms=5, label="Available options (chance)")
             if pd.notna(r.pp):
                 ax.errorbar(r.pp, j + 0.28, xerr=[[r.pp - r.pp_lo], [r.pp_hi - r.pp]], fmt="x", color="black", ms=5, capsize=2, lw=0.9,
                             label="Model prediction (95%)")
         ax.axvline(0.5, color="#6B6B6B", lw=0.8, ls="--"); ax.set_xlim(0.25, 1.0); ax.set_title(titles[v]); ax.set_xlabel("Share of choices")
+        ax = axes[1, col]
+        for j, (rl, short) in enumerate(roles):
+            g = G[(G.stage == stage) & (G.role == rl)]
+            r = g[g.what == f"{dim}: realized mean gap"]; assert len(r) == 1, (rl, dim); r = r.iloc[0]
+            c = D2[j] if j < 3 else "#4D4D4D"; mk = MK[j] if j < 3 else "D"
+            ax.errorbar(r.est_sd, j, xerr=[[r.est_sd - r.lo_sd], [r.hi_sd - r.est_sd]], fmt=mk, color=c, ms=6, capsize=3, lw=1.4)
+            av = g[g.what == f"{dim}: available mean gap"]
+            if len(av):
+                ax.plot(av.est_sd.iloc[0], j - 0.28, "D", mfc="white", mec="black", ms=5)
+        ax.axvline(0.0, color="#6B6B6B", lw=0.8, ls="--")
+        ax.set_title({"material": "Mean strength gap (> 0: opponent weaker)", "relational": "Mean embeddedness gap (> 0: opponent less embedded)"}[dim])
+        ax.set_xlabel("Gap, SD units")
+    for row in range(2):
+        ax = axes[row, 0]
         ax.set_yticks(range(len(roles))); ax.set_yticklabels([f"{s}\n(n = {int(R[(R.stage == stage) & (R.role == rl)].n.iloc[0])})" for rl, s in roles])
-        ax.set_ylim(-0.7, len(roles) - 0.3); ax.invert_yaxis()
+        for c in range(2):
+            axes[row, c].set_ylim(-0.7, len(roles) - 0.3)
+        ax.invert_yaxis()
     h, l = [], []
-    for ax in axes:
+    for ax in axes[0]:
         for hh, ll in zip(*ax.get_legend_handles_labels()):
             if ll not in l: h.append(hh); l.append(ll)
     fig.legend(h, l, loc="outside lower center", ncols=3, frameon=False, fontsize=7)
