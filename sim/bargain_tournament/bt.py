@@ -55,6 +55,15 @@ ENTRIES = {
     "PARIAH": dict(bargain="B0", join="T3", ALPHA=0.5, OMEGA=2.0, PHI=1.0),
     "B0_T0":  dict(bargain="B0", join="T0"),
     "B0_T2":  dict(bargain="B0", join="T2", OMEGA=2.0),
+    # PI Dec 28: networks make support largely PUBLIC; bargaining fails on PRIVATE activation of ties. The initiator chooses target AND
+    # mode (alone / with partners recruited from its own ties); partners and defenders are those whose public threshold utility for a side
+    # exceeds THETA; each activates with probability PI_ACT (private). The target knows its own activated defenders but only the expected
+    # attacker partners; it fights iff it underrates the attacker by more than MARGIN. A0_O is the coalition-mode intercept (calibrated
+    # to the coalition share). Co-originators = the activated partners.
+    "NET":    dict(bargain="NET", join="T3", ALPHA=0.5, OMEGA=2.0, THETA=0.0, PI_ACT=0.7, net=True, smooth=False),
+    # PI Dec 28: support is continuous: each third party backs a side with probability PI_ACT * logistic((u - THETA) / SCALE); THETA and
+    # SCALE set how selective (how readable from ties) support is; reported as a response curve, not a tipping point.
+    "NETC":   dict(bargain="NET", join="T3", ALPHA=0.5, OMEGA=2.0, THETA=0.0, SCALE=1.0, PI_ACT=0.7, net=True, smooth=True),
 }
 TERMS = ["dM", "dM2", "dR", "dR2", "dMR"]
 
@@ -112,7 +121,24 @@ def simulate(world, name, cal, seed, n_wars=None, keep=True, pos_b=None, max_opp
         mask = np.ones((n, n)); mask[i, :] = 0; np.fill_diagonal(mask, 0)
         qA = (1 - (1 - pA) ** R_) * mask; qB = (1 - (1 - pB) ** R_) * mask
         EA, EB = cs @ qA, cs @ qB
-        if E.get("pos"):
+        if E.get("net"):
+            th, pi_ = par["THETA"], par["PI_ACT"]; BT_, BO_, GA_, OM_ = par.get("BT", SHELL["BT"]), par.get("BO", SHELL["BO"]), SHELL["GAMMA"], par["OMEGA"]
+            P0 = cs[i] / (cs[i] + cs)                                          # public baseline odds of i against each j
+            uA = BT_ * T[:, [i]] - BO_ * T - GA_ * L[:, [i]] + OM_ * (2 * P0[None, :] - 1)          # k x j: side with i against j
+            uB = BT_ * T - BO_ * T[:, [i]] - GA_ * L + OM_ * (2 * (1 - P0[None, :]) - 1)          # k x j: side with j
+            mk = np.ones((n, n), bool); mk[i, :] = False; np.fill_diagonal(mk, False)
+            if par.get("smooth"):   # continuous support: probability of backing each side (the larger of the two), public
+                sc = par.get("SCALE", 1.0); qa = 1 / (1 + np.exp(-(uA - th) / sc)); qb = 1 / (1 + np.exp(-(uB - th) / sc))
+                inA = np.where(mk & (uA >= uB), pi_ * qa, 0.0); inB = np.where(mk & (uB > uA), pi_ * qb, 0.0)
+            else:
+                inA = (mk & (uA > th) & (uA >= uB)) * pi_; inB = (mk & (uB > th) & (uB > uA)) * pi_
+            EAc = cs @ inA; EBn = cs @ inB                                       # public expected partner / defender capability
+            prize = cs / (cs[i] + cs)
+            Us = V0 * (cs[i] / (cs[i] + cs + EBn)) * prize - SHELL["DIST"] * L[i] + rng.gumbel(size=n)
+            Uc = V0 * ((cs[i] + EAc) / (cs[i] + EAc + cs + EBn)) * (cs[i] / (cs[i] + EAc)) * prize - SHELL["DIST"] * L[i] + cal["A0_O"] + rng.gumbel(size=n)
+            Uc[EAc <= 0] = -np.inf; Us[i] = -np.inf; Uc[i] = -np.inf
+            coal_mode = Uc.max() > Us.max(); U = Uc if coal_mode else Us
+        elif E.get("pos"):
             coal_mode = rng.random() < TARGETS["coal_share"]
             dm = (w["M"][i] - w["M"]) / S_M; dr = (w["R"][i] - w["R"]) / w["sR"]
             b = pos_b["coal"] if coal_mode else pos_b["bil"]
@@ -126,7 +152,25 @@ def simulate(world, name, cal, seed, n_wars=None, keep=True, pos_b=None, max_opp
             continue
         d["attacks"] += 1
         # ---- bargaining: does the target fight? ----
-        if E["bargain"] != "B0":
+        net_partners = []
+        if E["bargain"] == "NET":
+            # private activation: each potential partner / defender shows up with its (public) probability; each side knows its own
+            # activation and expects the other's. Attacker belief p_A (own partners known, defenders expected); target belief p_T
+            # (own defenders known, partners expected). Demand ~ p_A; the target refuses (war) iff p_A - p_T > MARGIN (incompatible beliefs).
+            qP = inA[:, j] if coal_mode else np.zeros(n); qD = inB[:, j]
+            actP = rng.random(n) < qP; actD = rng.random(n) < qD
+            capP, capD, ecapP, ecapD = cs[actP].sum(), cs[actD].sum(), cs @ qP, cs @ qD
+            p_A = (cs[i] + capP) / (cs[i] + capP + cs[j] + ecapD); p_T = (cs[i] + ecapP) / (cs[i] + ecapP + cs[j] + capD)
+            # Dec 28: activation uncertainty alone almost never splits beliefs for solo wars (war rate ceiling ~0.1%), so each side also
+            # reads capability with private noise (as B1, SIG_C_NET on the logit scale); the network part is the activation of ties
+            sgc = par.get("SIG_C_NET", 0.5)
+            p_A = 1 / (1 + np.exp(-(np.log(p_A / (1 - p_A)) + sgc * rng.standard_normal())))
+            p_T = 1 / (1 + np.exp(-(np.log(p_T / (1 - p_T)) + sgc * rng.standard_normal())))
+            if not (p_A - p_T > cal.get("MARGIN", SHELL["MARGIN"])):
+                continue                                  # beliefs compatible: the target concedes, no war, no record
+            pact = np.where(actP)[0]
+            net_partners = list(pact)
+        elif E["bargain"] != "B0":
             p = (cs[i] + EA[j]) / (cs[i] + EA[j] + cs[j] + EB[j])
             if E["bargain"] == "B1":
                 lp = np.log(p / (1 - p)) + SHELL["SIG_C"] * rng.standard_normal(); p_hat = 1 / (1 + np.exp(-lp))
@@ -146,7 +190,14 @@ def simulate(world, name, cal, seed, n_wars=None, keep=True, pos_b=None, max_opp
                 MA0, MB0, RA0, RB0 = w["M"][A].mean(), w["M"][Bs].mean(), w["R"][A].mean(), w["R"][Bs].mean()
             tAk = T[np.ix_(k, A)].mean(1); tBk = T[np.ix_(k, Bs)].mean(1)
             lAk = L[np.ix_(k, A)].min(1); lBk = L[np.ix_(k, Bs)].min(1)
-            if r == 0:   # co-originators: attacker side only, own intercept
+            if r == 0 and E.get("net"):   # NET: co-originators are the activated partners chosen at the targeting step
+                ya = np.isin(k, net_partners); yb = np.zeros(len(k), bool)
+                if ya.any():
+                    coal = True; d["coorig"] += int(ya.sum())
+                if keep:
+                    MB, RB = w["M"][Bs].mean(), w["R"][Bs].mean()
+                    s0.append(np.column_stack([tAk, tBk, lAk, (w["M"][k] - MB) / S_M, (w["R"][k] - RB) / w["sR"], ya]))
+            elif r == 0:   # co-originators: attacker side only, own intercept
                 BT_, BO_ = par.get("BT", SHELL["BT"]), par.get("BO", SHELL["BO"])   # audit 11: month 0 is binary (co-originate or not)
                 uO = cal["A0_O"] + BT_ * tAk - BO_ * tBk - SHELL["GAMMA"] * lAk + tt.g_term(jr, par, capA, capB, cs[k])
                 pa = 1 / (1 + np.exp(-uO)); ya = rng.random(len(k)) < pa; yb = np.zeros(len(k), bool)
@@ -314,6 +365,8 @@ def bisect(f, lo, hi, target, steps, label, expand=0):
 
 def calibrate(world, name, seed, n_pilot=539, steps=8, pos_b=None):
     cal = dict(A0=-6.0, A0_O=-8.0, KAPPA0=2.0)
+    if ENTRIES[name].get("net"):
+        cal.update(KAPPA0=-2.0, MARGIN=0.02, A0_O=0.0)   # NET starts where wars are frequent enough to measure the joining moments
     # joining moments on a fixed number of wars (opportunities capped so a rare-war setting cannot run forever);
     # the war rate on a fixed number of opportunities
     n_opp = int(round(n_pilot / TARGETS["war_rate"]))
@@ -326,7 +379,11 @@ def calibrate(world, name, seed, n_pilot=539, steps=8, pos_b=None):
             cal["A0_O"] = bisect(lambda a: (lambda d: d["coorig"] / max(d["wars"], 1))(sim({**cal, "A0_O": a})), -14.0, 8.0, TARGETS["coorig_per_war"], steps, "A0_O")
         else:
             cal["A0_O"] = bisect(lambda a: (lambda d: d["coal"] / max(d["wars"], 1))(sim({**cal, "A0_O": a})), -14.0, 8.0, TARGETS["coal_share"], steps, "A0_O")
-        cal["KAPPA0"] = bisect(lambda k: -(lambda d: d["wars"] / d["opps"])(simo({**cal, "KAPPA0": k})), -4.0, 12.0, -TARGETS["war_rate"], steps, "KAPPA0", expand=4)
+        if ENTRIES[name].get("net"):   # NET: war iff beliefs diverge by more than the bargaining range; calibrate that range (cost margin)
+            cal["KAPPA0"] = -2.0        # fixed low outside option: most opportunities become demands, beliefs decide war
+            cal["MARGIN"] = bisect(lambda m: -(lambda d: d["wars"] / d["opps"])(simo({**cal, "MARGIN": m})), 0.0, 0.3, -TARGETS["war_rate"], steps, "MARGIN")
+        else:
+            cal["KAPPA0"] = bisect(lambda k: -(lambda d: d["wars"] / d["opps"])(simo({**cal, "KAPPA0": k})), -4.0, 12.0, -TARGETS["war_rate"], steps, "KAPPA0", expand=4)
     return cal
 
 
@@ -337,7 +394,16 @@ if __name__ == "__main__":
     ap.add_argument("--seed", type=int, default=123); ap.add_argument("--out", required=True)
     ap.add_argument("--n_wars", type=int, default=None); ap.add_argument("--pilot", type=int, default=539)
     ap.add_argument("--pos_coef", default=None, help="json with bil/coal surfaces + logD/contig (POS entry only)")
+    ap.add_argument("--theta", type=float, default=None, help="NET: joining threshold (threshold sweep)")
+    ap.add_argument("--pi_act", type=float, default=None, help="NET: activation probability of a tie")
+    ap.add_argument("--scale", type=float, default=None, help="NETC: logistic scale of support (smaller = more selective)")
     a = ap.parse_args()
+    if a.theta is not None:
+        ENTRIES[a.entry]["THETA"] = a.theta
+    if a.pi_act is not None:
+        ENTRIES[a.entry]["PI_ACT"] = a.pi_act
+    if a.scale is not None:
+        ENTRIES[a.entry]["SCALE"] = a.scale
     if a.n_wars:
         SHELL["N_WARS"] = a.n_wars
     world = load(a.world)
@@ -352,7 +418,7 @@ if __name__ == "__main__":
           f"({TARGETS['joiners_per_war']:.3f}), war rate {dchk['wars'] / dchk['opps']:.4f} ({TARGETS['war_rate']:.4f}), co-originators/war {dchk['coorig'] / dchk['wars']:.3f}", flush=True)
     res = []
     for r in range(a.reps):
-        o = run_replicate(world, a.entry, cal, a.seed + r, pos_b=pos_b); res.append(o)
+        o = run_replicate(world, a.entry, cal, a.seed + r, pos_b=pos_b); o["THETA"] = ENTRIES[a.entry].get("THETA"); o["PI_ACT"] = ENTRIES[a.entry].get("PI_ACT"); res.append(o)
         print(f"[{a.entry}] rep {r} H2_D {o['H2_D'][0]:.2f} H3_MB {o['H3_MB'][0]:.2f} coal {o['coal_share']:.3f} {o['secs']:.0f}s", flush=True)
     flat = [{**{k: (v[0] if isinstance(v, tuple) else v) for k, v in o.items()}, **{k + "_se": v[1] for k, v in o.items() if isinstance(v, tuple)}} for o in res]
     pd.DataFrame(flat).to_csv(a.out, index=False)
