@@ -14,7 +14,7 @@ suppressPackageStartupMessages({ library(data.table); library(cmdstanr) })
 args <- commandArgs(trailingOnly = TRUE)
 opt <- function(name, default = NULL) { a <- grep(paste0("^--", name, "="), args, value = TRUE); if (length(a)) sub(paste0("^--", name, "="), "", a) else default }
 IN <- opt("in"); CH <- as.integer(opt("chains", "4")); IT <- as.integer(opt("iter", "1000")); SEED <- as.integer(opt("seed", "123"))
-SDRE <- as.numeric(opt("sd_re", "1"))
+SDRE <- as.numeric(opt("sd_re", "1")); S1W <- opt("s1_weights", "offset"); stopifnot(S1W %in% c("offset", "weights"))
 stopifnot(!is.null(IN), file.exists(file.path(IN, "rung0_standata.rds")), file.exists("bayes/rung2b.stan"))
 say <- function(...) { s <- sprintf("[%s] %s", format(Sys.time(), "%H:%M:%S"), sprintf(...)); cat(s, "\n"); cat(s, "\n", file = file.path(IN, "fit_rung2b.log"), append = TRUE) }
 S <- readRDS(file.path(IN, "rung0_standata.rds"))
@@ -27,6 +27,12 @@ states <- sort(unique(c(I$s1_c1, I$s2_ccode))); disps <- sort(unique(I$s2_disp))
 sd_$NS <- length(states); sd_$s1_send <- match(I$s1_c1, states); sd_$s1_att <- as.integer(I$s1_att)
 sd_$s2_cand <- match(I$s2_ccode, states); sd_$D2 <- length(disps); sd_$s2_disp <- match(I$s2_disp, disps); sd_$sd_re <- SDRE
 stopifnot(!anyNA(sd_$s1_send), !anyNA(sd_$s2_cand), !anyNA(sd_$s2_disp))
+## audit fix (Dec 27): the sampled no-war strata carried weight 1 / none_rate, which makes the posterior a pseudo-posterior (each such
+## state-year counted 4 times, intervals too narrow). Exact alternative: outcome-based-sampling offset log(1 / rate) on every attack row of
+## every stratum (no-war strata were kept with probability rate, war strata always), unit weights. --s1_weights=weights restores the old fit.
+wu <- sort(unique(round(sd_$w1, 8))); stopifnot(length(wu) %in% 1:2, abs(wu[1] - 1) < 1e-8)
+if (S1W == "offset" && length(wu) == 2L) { RATE1 <- 1 / wu[2]; stopifnot(RATE1 > 0, RATE1 < 1)
+  sd_$off1 <- sd_$off1 + ifelse(I$s1_att == 1L, log(1 / RATE1), 0); sd_$w1 <- rep(1, sd_$G1) } else RATE1 <- NA_real_
 ## target state-era: eras as in R/table1_figures.R (1816-1913, 1914-45, 1946-91, 1992-2014); 0 on the stay-out row
 stopifnot(length(I$s1_c2) == sd_$N1, length(I$s1_yr) == sd_$N1, all(I$s1_c2[I$s1_att == 0L] == 0L), all(I$s1_c2[I$s1_att == 1L] > 0L))
 era <- as.character(cut(I$s1_yr, c(1815, 1913, 1945, 1991, 2014), labels = c("1816-1913", "1914-1945", "1946-1991", "1992-2014"))); stopifnot(!anyNA(era))
@@ -37,8 +43,8 @@ nt <- table(sd_$s1_targ[sd_$s1_targ > 0L])
 chk <- data.table(g = rep(seq_len(sd_$G1), sd_$g_end - sd_$g_start + 1L), s = sd_$s1_send, att = sd_$s1_att)
 stopifnot(chk[, uniqueN(s), by = g][, all(V1 == 1L)], chk[, sum(att == 0L), by = g][, all(V1 == 1L)])
 n_s1 <- chk[, .(s = s[1]), by = g][, .N, by = s]
-say("cmdstan %s | cmdstanr %s | N1 %d (G1 %d) | N2 %d | states %d (stage-1 deciders %d, median strata per decider %.0f) | disputes %d | target state-eras %d (median rows each %.0f) | sd_re %.2f",
-    cmdstan_version(), packageVersion("cmdstanr"), sd_$N1, sd_$G1, sd_$N2, sd_$NS, nrow(n_s1), median(n_s1$N), sd_$D2, sd_$SE, median(as.numeric(nt)), SDRE)
+say("cmdstan %s | cmdstanr %s | N1 %d (G1 %d) | N2 %d | states %d (stage-1 deciders %d, median strata per decider %.0f) | disputes %d | target state-eras %d (median rows each %.0f) | sd_re %.2f | stage-1 sampling: %s (rate %.3f)",
+    cmdstan_version(), packageVersion("cmdstanr"), sd_$N1, sd_$G1, sd_$N2, sd_$NS, nrow(n_s1), median(n_s1$N), sd_$D2, sd_$SE, median(as.numeric(nt)), SDRE, S1W, RATE1)
 
 m <- cmdstan_model("bayes/rung2b.stan", dir = IN)
 fit <- m$sample(data = sd_, chains = CH, parallel_chains = CH, iter_warmup = IT, iter_sampling = IT, seed = SEED, refresh = 200, adapt_delta = 0.95)

@@ -11,4 +11,5 @@
 set -euo pipefail
 source roar/env.sh; module load gcc/13.4.0
 export CMDSTAN=/storage/group/LiberalArts/default/jfe4_collab/strategic_targeting_joint/joint/cmdstan/cmdstan-2.38.0
-Rscript bayes/fit_rung2c.R --in=bayes/out_rung2b_fmid --chains=4 --iter=1000 --seed=123
+Rscript bayes/fit_rung2c.R --in=bayes/out_rung2b_fmid --chains=4 --iter=1000 --seed=123 --s1_weights=offset
+Rscript bayes/role_utilities.R --in=bayes/out_rung2b_fmid --draws=bayes/out_rung2b_fmid/rung2c_draws.rds --tag=rung2c_v2

@@ -72,14 +72,17 @@ def stage1(rng, W):
     keep = war | (rng.random(N_SY) < RATE1)
     rows = []                                                       # (stratum, send, targ, mode, chosen, off, surf(5), Z(2), Mi)
     for i in np.where(keep)[0]:
-        rows.append((i, send[i], -1, -1, int(ch[i] == 0), 0.0, *([0.0] * 7), 0.0))
+        rows.append((i, send[i], -1, -1, int(ch[i] == 0), 0.0, *([0.0] * 7), 0.0, 0.0))
         for gi in (0, 1):
             chj = ch[i] - 1 - gi * J if war[i] and (ch[i] - 1) // J == gi else -1
             others = np.setdiff1d(np.arange(J), [chj]) if chj >= 0 else np.arange(J)
             js = np.sort(np.r_[rng.choice(others, K - int(chj >= 0), replace=False), [chj] if chj >= 0 else []]).astype(int)
-            for j in js: rows.append((i, send[i], tg[i, j], gi, int(j == chj), np.log(J / K), *S[i, j], *Z[i, j], M[send[i]]))
-    R1 = pd.DataFrame(rows, columns=["g", "send", "targ", "mode", "chosen", "off"] + SURF + ["Z1", "Z2", "Mi"])
-    wstr = {i: (1.0 if war[i] else 1.0 / RATE1) for i in np.where(keep)[0]}
+            for j in js: rows.append((i, send[i], tg[i, j], gi, int(j == chj), np.log(J / K), *S[i, j], *Z[i, j], M[send[i]], R[send[i]]))
+    R1 = pd.DataFrame(rows, columns=["g", "send", "targ", "mode", "chosen", "off"] + SURF + ["Z1", "Z2", "Mi", "Ri"])
+    ## audit fix (Dec 27): exact outcome-based-sampling offset log(1 / RATE1) on every attack row, unit weights (was weight 1 / RATE1 on
+    ## sampled no-war strata, a pseudo-likelihood); matches bayes/fit_rung2*.R --s1_weights=offset
+    wstr = {i: 1.0 for i in np.where(keep)[0]}
+    R1.loc[R1["mode"] >= 0, "off"] += np.log(1.0 / RATE1)
     ## Mundlak means over attack rows: sender and target-era means of dR, dM2, dR2, dMR; the target-era mean of dM is added below (Dec 26 fix)
     att = R1["mode"] >= 0
     R1["send"] = W["state"][R1["send"].values]                     # sender = state from here on
@@ -87,14 +90,18 @@ def stage1(rng, W):
         mu = R1[att].groupby(who)[["dR", "dM2", "dR2", "dMR"]].mean()
         for v in ["dR", "dM2", "dR2", "dMR"]:
             R1[f"mu_{who}_{v}"] = np.where(att, R1[who].map(mu[v]).fillna(0.0), 0.0)
-    ## design columns: k_bil k_coal Mi_bil Mi_coal surf_bil(5) surf_coal(5) Z1 Z2 Mundlak(8)
-    K1 = 20
+    ## design columns: k_bil k_coal Mi_bil Mi_coal surf_bil(5) surf_coal(5) Z1 Z2 sender Mundlak(4) Ri_bil Ri_coal
+    ## audit fix (Dec 27): Ri_bil / Ri_coal added, as in the real design (R/s1_stayout.R initiator term Rz by mode); without them the target
+    ## effect's R_i part loaded onto the dR slopes (the dR level bias was a simulation artifact)
+    K1 = 22
     X = np.zeros((len(R1), K1))
     for gi in (0, 1):
         m = (R1["mode"] == gi).values
         X[m, gi] = 1; X[m, 2 + gi] = R1.loc[m, "Mi"]; X[m, 4 + 5 * gi: 9 + 5 * gi] = R1.loc[m, SURF].values
     X[:, 14:16] = R1[["Z1", "Z2"]].values
     X[:, 16:20] = R1[[f"mu_send_{v}" for v in ["dR", "dM2", "dR2", "dMR"]]].values
+    for gi in (0, 1):
+        m = (R1["mode"] == gi).values; X[m, 20 + gi] = R1.loc[m, "Ri"]
     R1["r"] = np.arange(1, len(R1) + 1)
     G = R1.groupby("g").agg(g_start=("r", "min"), g_end=("r", "max"))
     G["g_ch"] = R1[R1.chosen == 1].groupby("g").r.first(); G["w1"] = [wstr[i] for i in G.index]
@@ -146,7 +153,8 @@ def stage2(rng, W):
 
 model = cmdstanpy.CmdStanModel(stan_file=os.path.join(HERE, "rung2c.stan"))
 allres = []
-for rep in range(NREP):
+START = int(sys.argv[3]) if len(sys.argv) > 3 else 0   # first replicate index (array tasks: 0, 5, 10, 15)
+for rep in range(START, START + NREP):
     seed = 123 + rep; rng = np.random.default_rng(seed); t0 = time.time()
     W = world(rng); W["u"] = rng.normal(size=N_STATE); W["v"] = rng.normal(size=N_STATE)   # latent sender / target positions (K = 1)
     d1, i1 = stage1(rng, W); d2, i2 = stage2(rng, W)
