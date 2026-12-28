@@ -55,6 +55,10 @@ for (r in c("Attacker-side", "Defender-side", "Co-originator")) { d <- J[role ==
     row_(2, r, "relational: realized mean |gap|", d, function(z) mean(abs(z$gR)))) }
 d <- J[y %in% 1:2 & both == TRUE]
 out[[length(out) + 1]] <- rbind(
+  row_(2, "A and B pooled", "material: realized mean gap", d, function(z) mean(z$gM)),
+  row_(2, "A and B pooled", "material: available mean gap", d, function(z) mean((z$gM + z$oM) / 2)),
+  row_(2, "A and B pooled", "relational: realized mean gap", d, function(z) mean(z$gR)),
+  row_(2, "A and B pooled", "relational: available mean gap", d, function(z) mean((z$gR + z$oR) / 2)),
   row_(2, "A and B, both sides open", "material: joined - not joined", d, function(z) mean(z$gM - z$oM)),
   row_(2, "A and B, both sides open", "relational: joined - not joined", d, function(z) mean(z$gR - z$oR)))
 R <- rbindlist(out)
