@@ -1,0 +1,175 @@
+"""sim/abstract/fearon_world.py -- abstract 30-state Fearon bargaining world with coalitions and joiners (PI approved Dec 28 2026).
+
+Borrowed from the hierarchy misalignment ABM (PSRM-2025-0188, R/abm/01_abm_model.R): strength and relational power drawn jointly
+with a swept correlation; Fearon take-it-or-leave-it bargaining with private war costs (optimal demand d*, endogenous war chance);
+a Latin hypercube sweep; results read straight from the simulated choices (no estimator). Not carried over: ranks, entropy, power
+transfers, and the PSRM code's peace-baseline bugs (no peace baseline is built here).
+
+Added for this paper: a tie network (from sociability and distance), a coalition mode, and third-party joiners (bt.py jp_th, the
+THEORY entry's kernel).
+
+World (per parameter draw, seed 123 + draw)
+  30 states in the unit square. mu_i ~ N(0, 1.5^2); sociability z_i = RHO * std(mu_i) + sqrt(1 - RHO^2) e_i  (RHO swept 0..0.9).
+  Each round: M_it = mu_i + AR(1) noise (0.9, SD 0.2); ties w_ijt = logistic(-1.5 + z_i + z_j - 4 dist_ij + u), u ~ N(0, 0.5^2).
+  cap = exp(M). Embeddedness R = log mean tie; Rstd = R standardised within the round.
+  Effective strength eff = cap * exp(SUB * LAM * Rstd): SUB = 1 means relational power helps win (switch, as PSRM's substitution rate).
+
+Choice (every state, every round; ROUNDS rounds)
+  Expected partner strength for i against j:   EA_ij = sum_k eff_k w_ki (1 - w_kj)   (k != i, j)
+  Expected defender strength drawn by j's ties: EB_ij = sum_k eff_k w_kj (1 - w_ki)  (k != i, j; public, both modes)
+  Win chance (Tullock, decisiveness GD):        solo P = T(eff_i, eff_j + EB);  coalition P = T(eff_i + EA, eff_j + EB)
+  Prize pi = S * cap_j. Costs (opponent's power to hurt): initiator cA = C * (cap_j + EB); target cB = C * (cap_i [+ EA in coalition]).
+  Target's private cost cB + U(-u, u), u = cB (as PSRM). Optimal demand d* = clip((2 P pi - cA + cB + u) / 2, 0, pi);
+  war chance pW = clip((d* - P pi - cB + u) / (2u), 0, 1); EU = pW (P pi - cA) + (1 - pW) d*.
+  Coalition spoils and costs split by capability share: EU_coal = cap_i / (cap_i + EA) * EU(P_coal).
+  i takes the best (target, mode) if its EU > 0, else stays out. War iff the target's realised cost is below d* - P pi.
+Joining (each war, one round, after onset)
+  Coalition partners co-originate with probability w_ki (1 - w_kj). Other states join A, B or stay out with bt.jp_th
+  (spoils share x Tullock chance - CL (1 - chance) + ties; embeddedness weight LAM * SUB), intercept A0.
+
+Sweep: Latin hypercube over RHO U(0, 0.9), GD U(1, 3), S U(0.05, 0.5), C U(0.05, 0.15); each draw run with SUB = 0 and SUB = 1.
+Outputs read from the choices, per draw and SUB: wars by mode; mean target gaps dM = (M_i - M_j)/sd(M), dR = (R_i - R_j)/sd(R)
+(sd within the round); share weaker / less embedded / in the diagonal corner (target stronger and less embedded); the same for the
+choice set (every j, availability benchmark); joiner side choices. War rows of the first 100 draws are kept for the estimator check.
+"""
+import argparse
+import os
+import sys
+import time
+
+import numpy as np
+import pandas as pd
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "bargain_tournament"))
+import bt  # noqa: E402  (tul, jp_th)
+
+FIX = dict(N=30, ROUNDS=20, LAM=0.5, CL=0.1, A0=-2.0, V0=4.0)
+SWEEP = dict(RHO=(0.0, 0.9), GD=(1.0, 3.0), S=(0.05, 0.5), C=(0.05, 0.15))
+
+
+def lhs(n, rng):
+    out = {}
+    for k, (lo, hi) in SWEEP.items():
+        u = (rng.permutation(n) + rng.random(n)) / n
+        out[k] = lo + (hi - lo) * u
+    return pd.DataFrame(out)
+
+
+def eu_fearon(P, pi, cA, cB):
+    u = cB
+    d = np.clip((2 * P * pi - cA + cB + u) / 2, 0, pi)
+    pW = np.clip((d - P * pi - cB + u) / (2 * u), 0, 1)
+    return pW * (P * pi - cA) + (1 - pW) * d, d, pW
+
+
+def run_draw(par, sub, seed, keep_rows=False):
+    rng = np.random.default_rng(seed); n = FIX["N"]; gd = par["GD"]; lam = FIX["LAM"] * sub
+    pos = rng.uniform(size=(n, 2)); D = np.sqrt(((pos[:, None] - pos[None]) ** 2).sum(-1)); L = np.log(1000 * D + 1.0)
+    mu = rng.normal(0, 1.5, n); zs = (mu - mu.mean()) / mu.std()
+    z = par["RHO"] * zs + np.sqrt(1 - par["RHO"] ** 2) * rng.standard_normal(n)
+    M = mu.copy(); off = ~np.eye(n, dtype=bool)
+    wars, joins, cset = [], [], []
+    for t in range(FIX["ROUNDS"]):
+        M = mu + 0.9 * (M - mu) + rng.normal(0, 0.2, n)
+        eta = -1.5 + z[:, None] + z[None, :] - 4 * D + rng.normal(0, 0.5, (n, n)); eta = (eta + eta.T) / 2
+        W = 1 / (1 + np.exp(-eta)); np.fill_diagonal(W, 0.0)
+        R = np.log(W.sum(1) / (n - 1)); Rstd = (R - R.mean()) / R.std()
+        cap = np.exp(M); eff = cap * np.exp(lam * Rstd)
+        Cm = (W * eff[:, None]).T @ (1 - W)                       # Cm[i, j] = sum_k eff_k w_ki (1 - w_kj)
+        EA = Cm - W * eff[None, :]; EB = Cm.T - W * eff[:, None]   # drop k = j (EA) and k = i (EB)
+        EA = np.maximum(EA, 0); EB = np.maximum(EB, 0)
+        capi, capj = cap[:, None], cap[None, :]; effi, effj = eff[:, None], eff[None, :]
+        pi = par["S"] * np.broadcast_to(capj, (n, n)); cA = par["C"] * (capj + EB)
+        Ps = bt.tul(effi, effj + EB, gd); Pc = bt.tul(effi + EA, effj + EB, gd)
+        EUs, ds, pWs = eu_fearon(Ps, pi, cA, par["C"] * capi)
+        sh = capi / (capi + EA)
+        EUc0, dc, pWc = eu_fearon(Pc, pi, cA, par["C"] * (capi + EA))   # i's spoils and costs: share sh of the coalition's
+        EUc = sh * EUc0
+        EUs[~off] = -np.inf; EUc[~off] = -np.inf
+        sdM, sdR = M.std(), R.std()
+        dM = (M[:, None] - M[None, :]) / sdM; dR = (R[:, None] - R[None, :]) / sdR
+        for i in range(n):
+            js, jc = int(np.argmax(EUs[i])), int(np.argmax(EUc[i]))
+            coal = EUc[i, jc] > EUs[i, js]
+            j = jc if coal else js; best = EUc[i, j] if coal else EUs[i, j]
+            if not best > 0:
+                continue
+            P_ = Pc[i, j] if coal else Ps[i, j]; d_ = dc[i, j] if coal else ds[i, j]
+            cB = par["C"] * (cap[i] + (EA[i, j] if coal else 0.0)); cBt = cB + rng.uniform(-cB, cB)
+            # the choice set: every target i could have picked in the mode it chose (availability benchmark)
+            m = off[i]
+            cset.append((coal, dM[i, m].mean(), dR[i, m].mean(), (dM[i, m] > 0).mean(), (dR[i, m] > 0).mean(),
+                         ((dM[i, m] < 0) & (dR[i, m] > 0)).mean()))
+            if not cBt < d_ - P_ * pi[i, j]:
+                continue                                           # target concedes: no war
+            # co-originators (coalition only), then joiners
+            k_all = np.setdiff1d(np.arange(n), [i, j])
+            A, B = [i], [j]
+            if coal:
+                qk = W[k_all, i] * (1 - W[k_all, j]); co = k_all[rng.random(len(k_all)) < qk]; A += list(co)
+            k = np.setdiff1d(k_all, A)
+            tA = W[np.ix_(k, A)].mean(1); tB = W[np.ix_(k, B)].mean(1); lA = L[np.ix_(k, A)].min(1); lB = L[np.ix_(k, B)].min(1)
+            capA, capB = eff[A].sum(), eff[B].sum()
+            jpar = dict(GD=gd, CL=FIX["CL"], LAM=lam)
+            pa, pb = bt.jp_th(jpar, FIX["A0"], tA, tB, lA, lB, capA, capB, Rstd[A].mean(), Rstd[B].mean(), cap[k], FIX["V0"])
+            uu = rng.random(len(k)); ya = uu < pa; yb = (~ya) & (uu < pa + pb)
+            for kk, a_, b_, ta, tb in zip(k, ya, yb, tA, tB):
+                if a_ or b_:
+                    s_strong = (capA > capB) if a_ else (capB > capA); s_tied = (ta > tb) if a_ else (tb > ta)
+                    joins.append((int(a_), int(s_strong), int(s_tied), int(capA > capB), int(ta > tb)))
+            wars.append(dict(t=t, i=i, j=j, coal=int(coal), dM=dM[i, j], dR=dR[i, j], P=P_, pW=pWc[i, j] if coal else pWs[i, j],
+                             n_co=len(A) - 1, n_A=int(ya.sum()), n_B=int(yb.sum())))
+    return pd.DataFrame(wars), pd.DataFrame(joins, columns=["A", "strong", "tied", "A_stronger", "A_tied"]), \
+        pd.DataFrame(cset, columns=["coal", "dM", "dR", "weaker", "lessemb", "diag"])
+
+
+def summarise(wv, jv, cs):
+    out = dict(n_wars=len(wv), n_opps=len(cs))
+    if len(wv) == 0:
+        return out
+    out["coal_share"] = wv.coal.mean(); out["joiners_per_war"] = (wv.n_A + wv.n_B).mean()
+    wv = wv.assign(weaker=(wv.dM > 0).astype(float), lessemb=(wv.dR > 0).astype(float), diag=((wv.dM < 0) & (wv.dR > 0)).astype(float))
+    for lab, g in (("solo", wv[wv.coal == 0]), ("coal", wv[wv.coal == 1])):
+        out[f"n_{lab}"] = len(g)
+        for v in ("dM", "dR", "weaker", "lessemb", "diag"):
+            out[f"{lab}_{v}"] = g[v].mean() if len(g) else np.nan
+    for lab, g in (("solo", cs[cs.coal == 0]), ("coal", cs[cs.coal == 1])):
+        for v in ("dM", "dR", "weaker", "lessemb", "diag"):
+            out[f"{lab}_set_{v}"] = g[v].mean() if len(g) else np.nan
+    for v in ("dM", "dR", "weaker", "lessemb", "diag"):
+        out[f"cs_diff_{v}"] = out["coal_" + v] - out["solo_" + v]
+    if len(jv):
+        for lab, g in (("A", jv[jv.A == 1]), ("B", jv[jv.A == 0])):
+            out[f"n_join{lab}"] = len(g); out[f"join{lab}_strong"] = g.strong.mean() if len(g) else np.nan
+            out[f"join{lab}_tied"] = g.tied.mean() if len(g) else np.nan
+    return out
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--draws", type=int, default=2000); ap.add_argument("--seed", type=int, default=123)
+    ap.add_argument("--out", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "out"))
+    ap.add_argument("--keep", type=int, default=100, help="draws whose war rows are kept for the estimator check")
+    a = ap.parse_args(); os.makedirs(a.out, exist_ok=True)
+    rng = np.random.default_rng(a.seed); grid = lhs(a.draws, rng); grid.insert(0, "draw", np.arange(a.draws))
+    grid.to_csv(f"{a.out}/fearon_grid.csv", index=False)
+    rows, keep, t0, fails = [], [], time.time(), 0
+    for _, g in grid.iterrows():
+        for sub in (0, 1):
+            try:
+                wv, jv, cs = run_draw(g, sub, a.seed + int(g.draw))
+                s = summarise(wv, jv, cs); s.update(draw=int(g.draw), SUB=sub, status="ok")
+                if g.draw < a.keep and len(wv):
+                    keep.append(wv.assign(draw=int(g.draw), SUB=sub))
+            except Exception as e:  # record failures, keep going
+                s = dict(draw=int(g.draw), SUB=sub, status=f"fail: {type(e).__name__}: {e}"); fails += 1
+            rows.append(s)
+        if g.draw % 200 == 0:
+            print(f"draw {int(g.draw)} ({time.time() - t0:.0f}s, fails {fails})", flush=True)
+    res = grid.merge(pd.DataFrame(rows), on="draw")
+    res.to_csv(f"{a.out}/fearon_sweep.csv", index=False)
+    if keep:
+        pd.concat(keep).to_csv(f"{a.out}/fearon_wars_kept.csv", index=False)
+    ok = res[res.status == "ok"]
+    print(f"done: {len(res)} runs, {fails} failures, {(ok.n_wars > 0).mean():.3f} with wars; {time.time() - t0:.0f}s")
+    assert fails == 0, "some runs failed: see status column"
