@@ -17,7 +17,20 @@ stopifnot(!is.null(S$f2_b), !is.null(S$f2_V), all(c("alt", "axis", "gap", "est",
 cat("f45 columns:", paste(names(F45), collapse = " "), "\n")
 
 ## ---- stage 1: from the f45 table (three-way clustered SE = the main inference) --------------------------------------------------------
-s1 <- function(alt_, axis_, gap_) { r <- F45[alt == alt_ & axis == axis_ & abs(gap - gap_) < 1e-9]; stopifnot(nrow(r) == 1L); c(est = r$est, se = r$se) }
+## Dec 28 fix: f45 holds M-1 but not M+1 (S1_F45 points), so a missing point is built from the coefficients and the same three-way clustered
+## V (s1_stayout_coef.csv / s1_stayout_vcov.csv, written by R/s1_stayout.R). Checked: the rebuilt value equals f45 at every point f45 has.
+CF <- fread(file.path(IN, "s1", "s1_stayout_coef.csv")); VC <- fread(file.path(IN, "s1", "s1_stayout_vcov.csv"))
+B1 <- setNames(CF$est, CF$term); V1 <- as.matrix(VC[, -1]); dimnames(V1) <- list(VC$term, VC$term); stopifnot(identical(colnames(V1), names(B1)))
+s1_build <- function(alt_, axis_, gap_) { pos <- sub("-bil$", "", alt_); dif <- grepl("-bil$", alt_)
+  dm <- switch(axis_, M = gap_, R = 0, MR = -gap_); dr <- switch(axis_, M = 0, R = gap_, MR = gap_)   # MR = the diagonal (dM -1, dR +1)
+  w <- c(dM = dm, dM2 = dm^2, dR = dr, dR2 = dr^2, dMR = dm * dr); a <- setNames(numeric(length(B1)), names(B1))
+  a[paste0(names(w), "_", pos)] <- w; if (dif) a[paste0(names(w), "_bil")] <- a[paste0(names(w), "_bil")] - w
+  c(est = sum(a * B1), se = sqrt(max(drop(t(a) %*% V1 %*% a), 0))) }
+for (i in seq_len(nrow(F45))) if (F45$axis[i] %in% c("M", "R", "MR") && is.finite(F45$gap[i])) {
+  rb <- s1_build(F45$alt[i], F45$axis[i], F45$gap[i]); stopifnot(abs(rb[["est"]] - F45$est[i]) < 1e-6, abs(rb[["se"]] - F45$se[i]) < 1e-6) }
+cat("s1_build reproduces every f45 point\n")
+s1 <- function(alt_, axis_, gap_) { r <- F45[alt == alt_ & axis == axis_ & abs(gap - gap_) < 1e-9]; stopifnot(nrow(r) <= 1L)
+  if (nrow(r) == 1L) c(est = r$est, se = r$se) else { cat(sprintf("  %s %s %+d not in f45: built from coef + V\n", alt_, axis_, gap_)); s1_build(alt_, axis_, gap_) } }
 ## H3c is the coalition - bilateral difference at R-1
 FP <- list(
   H1  = list(label = "Solo initiators avoid weaker targets", quantity = "S1.bil.M.1", v = s1("bil", "M", 1), sign = "negative"),
