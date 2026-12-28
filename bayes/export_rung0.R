@@ -81,5 +81,5 @@ stopifnot(all(c("c1", "alt") %in% names(X1)), all(c("ccode", "dispnum") %in% nam
 ids <- list(s1_c1 = X1$c1, s1_att = as.integer(X1$alt > 0L), s1_c2 = X1$c2, s1_yr = X1$yr, s2_ccode = M$ccode[keep], s2_disp = M$dispnum[keep])   # s1_c2 / s1_yr: target and year (rung 2b target effect; c2 = 0 on the stay-out row)
 saveRDS(list(sd = sd_, cols1 = COLS1, ref1 = E1$b_sampled[COLS1], cols2 = F2$design, ref2 = ref2, spec = SPEC, build = BUILD, dump = basename(DUMPF),
              rate2 = RATE2, seed = SEED, export_k = EXK, n2_full = nrow(M), stage1_opts = E1$opts, ids = ids,
-             f2_b = F2$b, f2_V = F2$V), file.path(OUT, "rung0_standata.rds"))   # f2_b / f2_V (Dec 27): full stage-2 fit, original scale, for the tournament fingerprints
+             f2_b = F2$b, f2_V = F2$V, f2_center = F2$center, f2_scale = F2$scale), file.path(OUT, "rung0_standata.rds"))   # f2_b / f2_V (Dec 27): full stage-2 fit, original scale, for the tournament fingerprints
 say("RUNG0_EXPORT_DONE -> %s", file.path(OUT, "rung0_standata.rds"))

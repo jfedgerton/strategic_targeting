@@ -32,43 +32,65 @@ cat("s1_build reproduces every f45 point\n")
 s1 <- function(alt_, axis_, gap_) { r <- F45[alt == alt_ & axis == axis_ & abs(gap - gap_) < 1e-9]; stopifnot(nrow(r) <= 1L)
   if (nrow(r) == 1L) c(est = r$est, se = r$se) else { cat(sprintf("  %s %s %+d not in f45: built from coef + V\n", alt_, axis_, gap_)); s1_build(alt_, axis_, gap_) } }
 ## H3c is the coalition - bilateral difference at R-1
+## Dec 28: fingerprints = the PI's Dec 27 hypotheses (docs/main_hypotheses.md), replacing the Dec 19 H1-H7. Signs as stated there.
 FP <- list(
-  H1  = list(label = "Solo initiators avoid weaker targets", quantity = "S1.bil.M.1", v = s1("bil", "M", 1), sign = "negative"),
-  H2a = list(label = "Coalitions favour stronger targets", quantity = "S1.coal.M.-1", v = s1("coal", "M", -1), sign = "positive"),
-  H2b = list(label = "Coalitions avoid weaker targets", quantity = "S1.coal.M.1", v = s1("coal", "M", 1), sign = "negative"),
-  H3a = list(label = "Coalitions avoid more central targets", quantity = "S1.coal.R.-1", v = s1("coal", "R", -1), sign = "negative"),
-  H3b = list(label = "Coalitions favour less central targets", quantity = "S1.coal.R.1", v = s1("coal", "R", 1), sign = "positive"),
-  H3c = list(label = "Centrality penalises coalitions more than solo initiators", quantity = "S1.coal-bil.R.-1", v = s1("coal-bil", "R", -1), sign = "negative"),
-  H3d = list(label = "Coalitions favour stronger and less central targets (diagonal)", quantity = "S1.coal.MR.1", v = s1("coal", "MR", 1), sign = "positive"),
-  H3e = list(label = "The diagonal attracts coalitions more than solo initiators (headline)", quantity = "S1.coal-bil.MR.1", v = s1("coal-bil", "MR", 1), sign = "positive"),
-  CORE = list(label = "Coalitions take on stronger targets than solo initiators", quantity = "S1.coal-bil.M.-1", v = s1("coal-bil", "M", -1), sign = "positive"))
+  H2_M   = list(label = "Coalitions choose stronger targets than solo initiators (M-1)", quantity = "S1.coal-bil.M.-1", v = s1("coal-bil", "M", -1), sign = "positive"),
+  H2_R   = list(label = "Coalitions choose less embedded targets than solo initiators (R+1)", quantity = "S1.coal-bil.R.1", v = s1("coal-bil", "R", 1), sign = "positive"),
+  H2_D   = list(label = "Most of all where both hold (diagonal)", quantity = "S1.coal-bil.MR.1", v = s1("coal-bil", "MR", 1), sign = "positive"))
+W <- F45[alt == "coal-bil" & axis == "W_surf"]; stopifnot(nrow(W) == 1L)
+WALD <- list(H1_coal_solo = list(label = "Coalition and solo surfaces differ (joint Wald, 5 terms, three-way clustered)", stat = W$est, p = W$p))
+cat(sprintf("H1 coal vs solo Wald %.2f p %.3g\n", W$est, W$p))
 
 ## ---- stage 2: from the full fit's b and V (two-way clustered) --------------------------------------------------------------------------
 b <- S$f2_b; V <- S$f2_V; nm <- names(b)
 lin <- function(w) { i <- match(names(w), nm); stopifnot(!anyNA(i)); a <- numeric(length(b)); a[i] <- w; c(est = sum(a * b), se = sqrt(max(drop(t(a) %*% V %*% a), 0))) }
 ## surface coefficient names per option (SURF_TERMS convention: al:<prefix>dM, dM2, dR, dR2, dMR)
 pre <- function(al) { x <- grep(paste0("^", al, ":.*dM$"), nm, value = TRUE); x <- x[!grepl("dM2$", x)]; stopifnot(length(x) == 1L); sub("dM$", "", x) }
-Mm1 <- function(al) { p <- pre(al); lin(setNames(c(-1, 1), paste0(p, c("dM", "dM2")))) }
+pt <- function(al, dm, dr) { p <- pre(al); lin(setNames(c(dm, dm^2, dr, dr^2, dm * dr), paste0(p, c("dM", "dM2", "dR", "dR2", "dMR")))) }
 tie <- function(al, side) { x <- paste0(al, ":mean_tie_", side); stopifnot(x %in% nm); lin(setNames(1, x)) }
-th <- function(al) { x <- paste0(al, ":bbar"); stopifnot(x %in% nm); lin(setNames(1, x)) }
 cat("stage-2 surface prefixes:", pre("A"), pre("B"), pre("O"), "\n")
+## stage-2 gaps are joiner - opponent: M-1 = opponent stronger, R-1 = opponent more embedded, (+1,+1) = opponent weaker and less embedded
 FP <- c(FP, list(
-  H4  = list(label = "Ties to the attacker deter defence", quantity = "S2.B.tie_to_attacker", v = tie("B", "A"), sign = "negative"),
-  H5  = list(label = "Ties to the attacker recruit co-originators", quantity = "S2.O.tie_to_attacker", v = tie("O", "A"), sign = "positive"),
-  H6a = list(label = "Attacker-side joiners avoid the side facing a stronger target", quantity = "S2.A.M.-1", v = Mm1("A"), sign = "negative"),
-  H6b = list(label = "Target-side joiners avoid the side facing a stronger attacker", quantity = "S2.B.M.-1", v = Mm1("B"), sign = "negative"),
-  H7a = list(label = "Target trait lowers attacker-side joining", quantity = "S2.A.theta", v = th("A"), sign = "negative"),
-  H7b = list(label = "Target trait lowers target-side joining", quantity = "S2.B.theta", v = th("B"), sign = "negative")))
+  H3_MA = list(label = "Attacker-side joiners side with the stronger side (opponent stronger at M-1 avoided)", quantity = "S2.A.M.-1", v = pt("A", -1, 0), sign = "negative"),
+  H3_MB = list(label = "Defender-side joiners side with the stronger side (M-1)", quantity = "S2.B.M.-1", v = pt("B", -1, 0), sign = "negative"),
+  H3_RA = list(label = "Attacker-side joiners side with the more embedded side (opponent more embedded at R-1 avoided)", quantity = "S2.A.R.-1", v = pt("A", 0, -1), sign = "negative"),
+  H3_RB = list(label = "Defender-side joiners side with the more embedded side (R-1)", quantity = "S2.B.R.-1", v = pt("B", 0, -1), sign = "negative"),
+  H3_DA = list(label = "Most of all where both combine: attacker-side joiners favour a weaker, less embedded opponent (+1,+1)", quantity = "S2.A.MR.1", v = pt("A", 1, 1), sign = "positive"),
+  H3_DB = list(label = "Most of all where both combine: defender-side joiners (+1,+1)", quantity = "S2.B.MR.1", v = pt("B", 1, 1), sign = "positive"),
+  H3_TA = list(label = "Attacker-side joiners side with the better-tied side (own tie)", quantity = "S2.A.tie_own", v = tie("A", "A"), sign = "positive"),
+  H3_TB = list(label = "Defender-side joiners side with the better-tied side (tie to attacker)", quantity = "S2.B.tie_to_attacker", v = tie("B", "A"), sign = "negative")))
+## H1, joiners: attacker-side and defender-side surfaces differ (joint Wald on the five A - B surface differences)
+pa <- pre("A"); pb <- pre("B"); tt5 <- c("dM", "dM2", "dR", "dR2", "dMR")
+Amat <- matrix(0, 5, length(b)); for (k in 1:5) { Amat[k, match(paste0(pa, tt5[k]), nm)] <- 1; Amat[k, match(paste0(pb, tt5[k]), nm)] <- -1 }
+stopifnot(all(rowSums(abs(Amat)) == 2)); d5 <- drop(Amat %*% b); W2 <- drop(t(d5) %*% solve(Amat %*% V %*% t(Amat)) %*% d5)
+WALD$H1_A_B <- list(label = "Attacker-side and defender-side joiner surfaces differ (joint Wald, 5 terms)", stat = W2, p = pchisq(W2, 5, lower.tail = FALSE))
+cat(sprintf("H1 A vs B Wald %.2f p %.3g\n", W2, WALD$H1_A_B$p))
 
 ## ---- descriptive targets: coalition share and the realized-gap pattern ----------------------------------------------------------------
-X <- as.data.table(E1$X); stopifnot(all(c("dM_bil", "dM_coal") %in% names(X)))
+X <- as.data.table(E1$X); stopifnot(all(c("dM_bil", "dM_coal", "dR_bil", "dR_coal") %in% names(X)))
 ## the export carries the gap in the column of the row's mode (dM_bil on solo rows, dM_coal on coalition rows, 0 elsewhere)
-stopifnot(X[alt == 1L, all(dM_coal == 0)], X[alt == 2L, all(dM_bil == 0)]); X[, dM := dM_bil + dM_coal]
+stopifnot(X[alt == 1L, all(dM_coal == 0)], X[alt == 2L, all(dM_bil == 0)]); X[, dM := dM_bil + dM_coal]; stopifnot(X[alt == 1L, all(dR_coal == 0)], X[alt == 2L, all(dR_bil == 0)]); X[, dR := dR_bil + dR_coal]
 ch <- X[chosen == 1L & alt > 0L]; stopifnot(nrow(ch) > 0L)
 ## within each war decision: the chosen target's dM rank among that stratum's sampled targets (share of targets with a larger dM, i.e.
 ## weaker); "stronger end of the choice set" = HIGH share (most alternatives are weaker than the target chosen);
 ## "still weaker in absolute terms" = dM > 0 (attacker minus target)
 rk <- X[alt > 0L, .(pct_weaker_than_chosen = mean(dM > dM[chosen == 1L][1])), by = .(sid, alt)][X[chosen == 1L & alt > 0L, .(sid, alt)], on = .(sid, alt)]
+## H2 realized (absolute terms): coalitions fight weaker (dM > 0) and less embedded (dR > 0) states, compared with solo initiators
+prop_diff <- function(x1, x0) { p1 <- mean(x1); p0 <- mean(x0); se <- sqrt(p1 * (1 - p1) / length(x1) + p0 * (1 - p0) / length(x0)); c(est = p1 - p0, se = se) }
+FP$H2_absM <- list(label = "Coalitions fight weaker states than solo initiators do (share of wars with dM > 0, coal - solo)", quantity = "REAL.coal-bil.share_dM_pos",
+                   v = prop_diff(ch[alt == 2L, dM > 0], ch[alt == 1L, dM > 0]), sign = "positive")
+FP$H2_absR <- list(label = "Coalitions fight less embedded states than solo initiators do (share with dR > 0, coal - solo)", quantity = "REAL.coal-bil.share_dR_pos",
+                   v = prop_diff(ch[alt == 2L, dR > 0], ch[alt == 1L, dR > 0]), sign = "positive")
+## H3 realized: joiners fight stronger and more embedded states in absolute terms (raw joiner - opponent gap < 0 on the actual joins)
+stopifnot(!is.null(S$f2_center), !is.null(S$f2_scale)); sd2 <- S$sd
+rawgap <- function(al, g) { Z <- sd2[[paste0("Z", al)]]; col <- sub(paste0("^", al, ":"), "", paste0(pre(al), g)); j <- match(col, S$cols2[[al]])
+  stopifnot(!is.na(j), ncol(Z) == length(S$cols2[[al]]), col %in% names(S$f2_center), col %in% names(S$f2_scale)); Z[, j] * S$f2_scale[[col]] + S$f2_center[[col]] }
+jA <- sd2$y2 == 1L; jB <- sd2$y2 == 2L; stopifnot(sum(jA) > 0, sum(jB) > 0)
+gJ_M <- c(rawgap("A", "dM")[jA], rawgap("B", "dM")[jB]); gJ_R <- c(rawgap("A", "dR")[jA], rawgap("B", "dR")[jB])
+sh <- function(x) { p <- mean(x); c(est = p - 0.5, se = sqrt(p * (1 - p) / length(x))) }
+FP$H3_absM <- list(label = "Joiners fight stronger states (share of joins with joiner - opponent dM < 0, minus 0.5)", quantity = "REAL.join.share_dM_neg", v = sh(gJ_M < 0), sign = "positive")
+FP$H3_absR <- list(label = "Joiners fight more embedded states (share of joins with dR < 0, minus 0.5)", quantity = "REAL.join.share_dR_neg", v = sh(gJ_R < 0), sign = "positive")
+cat(sprintf("joins %d (A %d, B %d): opponent stronger in %.2f, more embedded in %.2f\n", length(gJ_M), sum(jA), sum(jB), mean(gJ_M < 0), mean(gJ_R < 0)))
 REAL <- list(coal_share = ch[, mean(alt == 2L)], n_war = nrow(ch),
              bil = list(share_target_weaker_abs = ch[alt == 1L, mean(dM > 0)], median_rank_pct = rk[alt == 1L, median(pct_weaker_than_chosen)]),
              coal = list(share_target_weaker_abs = ch[alt == 2L, mean(dM > 0)], median_rank_pct = rk[alt == 2L, median(pct_weaker_than_chosen)]))
@@ -77,7 +99,7 @@ cat(sprintf("wars %d, coalition share %.3f; solo: target weaker in absolute term
 
 out <- list(frozen = format(Sys.time(), "%Y-%m-%d %H:%M:%S %Z", tz = "UTC"),
             source = "main frame: staying-out stage 1 (unit weights, rivalry) + monthly stage 2, fatal MIDs, window 1, BOOKraw; bayes/export_rung0.R",
-            directions = "docs/consistency_directions.md (frozen Dec 19, 2026)",
+            directions = "docs/main_hypotheses.md (PI, Dec 27 2026)", wald = WALD,
             fingerprints = lapply(FP, function(f) list(label = f$label, quantity = f$quantity, observed = unname(round(f$v, 6)), sign = f$sign)),
             realized = REAL)
 for (k in names(FP)) cat(sprintf("%-4s %-28s est %7.3f se %6.3f z %6.2f  predicted %s\n", k, FP[[k]]$quantity, FP[[k]]$v[1], FP[[k]]$v[2], FP[[k]]$v[1] / FP[[k]]$v[2], FP[[k]]$sign))
