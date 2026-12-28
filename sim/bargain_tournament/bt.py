@@ -64,6 +64,14 @@ ENTRIES = {
     # PI Dec 28: support is continuous: each third party backs a side with probability PI_ACT * logistic((u - THETA) / SCALE); THETA and
     # SCALE set how selective (how readable from ties) support is; reported as a response curve, not a tipping point.
     "NETC":   dict(bargain="NET", join="T3", ALPHA=0.5, OMEGA=2.0, THETA=0.0, SCALE=1.0, PI_ACT=0.7, net=True, smooth=True),
+    # PI Dec 28 (theory entry, approved; options 1 + 2): NETC's public ties / private activation / mode choice, plus
+    #   GD  Tullock decisiveness: P(a beats b) = a^GD / (a^GD + b^GD), in targeting, beliefs and joining (GD = 1 makes pooling and
+    #       bandwagoning payoff-neutral under capability-proportional spoils; see the Dec 28 note)
+    #   CL  cost of losing, in units of the prize scale: payoff = share * P * prize - CL * (1 - P)
+    #   LAM joiners read a side's win chance from capability scaled by exp(LAM * mean standardized embeddedness of the side)
+    # Joining (months 1+) is spoils + ties: u_ks = a0 + BT tie(k,s) - BO tie(k,o) - GAMMA logD(k,s) + V0 [share_ks P_s - CL (1 - P_s)].
+    # All three fixed before any run; only the base-rate intercepts are calibrated.
+    "THEORY": dict(bargain="NET", join="TH", OMEGA=2.0, THETA=0.0, SCALE=1.0, PI_ACT=0.7, net=True, smooth=True, GD=2.0, CL=0.1, LAM=0.5),
 }
 TERMS = ["dM", "dM2", "dR", "dR2", "dMR"]
 
@@ -79,6 +87,24 @@ def load(folder):
         w[y]["sR"] = gap_scale(w[y]["R"]) if w[y]["n"] > 1 else 1.0
         assert np.isfinite(w[y]["sR"]) and w[y]["sR"] > 0
     return w
+
+
+def tul(a, b, g):
+    """Tullock contest win probability of a against b with decisiveness g."""
+    a = np.asarray(a, float) ** g; b = np.asarray(b, float) ** g
+    return a / (a + b)
+
+
+def jp_th(par, a0, tS, tO, lS, lO, capS, capO, rzS, rzO, csk, V0):
+    """THEORY joining kernel: spoils share x Tullock win chance (embeddedness-scaled) minus the cost of losing, plus ties."""
+    BT, BO, GA, g, cl, lam = par.get("BT", SHELL["BT"]), par.get("BO", SHELL["BO"]), SHELL["GAMMA"], par["GD"], par["CL"], par["LAM"]
+    eS, eO = capS * np.exp(lam * rzS), capO * np.exp(lam * rzO)
+    PS = tul(eS + csk, eO, g); PO = tul(eO + csk, eS, g)
+    vS = V0 * (csk / (capS + csk) * PS - cl * (1 - PS)); vO = V0 * (csk / (capO + csk) * PO - cl * (1 - PO))
+    uS = a0 + BT * tS - BO * tO - GA * lS + vS
+    uO = a0 + BT * tO - BO * tS - GA * lO + vO
+    m = np.maximum(0.0, np.maximum(uS, uO)); xS, xO, x0 = np.exp(uS - m), np.exp(uO - m), np.exp(-m)
+    return xS / (x0 + xS + xO), xO / (x0 + xS + xO)
 
 
 def surf(dm, dr):
@@ -117,13 +143,14 @@ def simulate(world, name, cal, seed, n_wars=None, keep=True, pos_b=None, max_opp
             z = zc[y]
         # anticipated cascade (months pooled), A = {i}, B = {j}
         tA = np.repeat(T[:, [i]], n, axis=1); lA = np.repeat(L[:, [i]], n, axis=1)
-        pA, pB = jp(jr, par, cal["A0"], tA, T, lA, L, cs[i], cs[None, :], cs[:, None])
+        pA, pB = jp("T0" if jr == "TH" else jr, par, cal["A0"], tA, T, lA, L, cs[i], cs[None, :], cs[:, None])   # EA/EB unused by NET entries
         mask = np.ones((n, n)); mask[i, :] = 0; np.fill_diagonal(mask, 0)
         qA = (1 - (1 - pA) ** R_) * mask; qB = (1 - (1 - pB) ** R_) * mask
         EA, EB = cs @ qA, cs @ qB
         if E.get("net"):
             th, pi_ = par["THETA"], par["PI_ACT"]; BT_, BO_, GA_, OM_ = par.get("BT", SHELL["BT"]), par.get("BO", SHELL["BO"]), SHELL["GAMMA"], par["OMEGA"]
-            P0 = cs[i] / (cs[i] + cs)                                          # public baseline odds of i against each j
+            gd = par.get("GD", 1.0); cl = par.get("CL", 0.0)
+            P0 = tul(cs[i], cs, gd)                                            # public baseline odds of i against each j
             uA = BT_ * T[:, [i]] - BO_ * T - GA_ * L[:, [i]] + OM_ * (2 * P0[None, :] - 1)          # k x j: side with i against j
             uB = BT_ * T - BO_ * T[:, [i]] - GA_ * L + OM_ * (2 * (1 - P0[None, :]) - 1)          # k x j: side with j
             mk = np.ones((n, n), bool); mk[i, :] = False; np.fill_diagonal(mk, False)
@@ -135,8 +162,13 @@ def simulate(world, name, cal, seed, n_wars=None, keep=True, pos_b=None, max_opp
                 inA = (mk & (uA > th) & (uA >= uB)) * pi_; inB = (mk & (uB > th) & (uB > uA)) * pi_
             EAc = cs @ inA; EBn = cs @ inB                                       # public expected partner / defender capability
             prize = cs / (cs[i] + cs)
-            Us = V0 * (cs[i] / (cs[i] + cs + EBn)) * prize - SHELL["DIST"] * L[i] + rng.gumbel(size=n)
-            Uc = V0 * ((cs[i] + EAc) / (cs[i] + EAc + cs + EBn)) * (cs[i] / (cs[i] + EAc)) * prize - SHELL["DIST"] * L[i] + rng.gumbel(size=n)
+            if gd == 1.0 and cl == 0.0:   # NET / NETC as scored on Dec 28 (unchanged)
+                Us = V0 * (cs[i] / (cs[i] + cs + EBn)) * prize - SHELL["DIST"] * L[i] + rng.gumbel(size=n)
+                Uc = V0 * ((cs[i] + EAc) / (cs[i] + EAc + cs + EBn)) * (cs[i] / (cs[i] + EAc)) * prize - SHELL["DIST"] * L[i] + rng.gumbel(size=n)
+            else:                          # THEORY: Tullock win chance, capability-proportional spoils, cost of losing
+                Ps = tul(cs[i], cs + EBn, gd); Pc = tul(cs[i] + EAc, cs + EBn, gd)
+                Us = V0 * (Ps * prize - cl * (1 - Ps)) - SHELL["DIST"] * L[i] + rng.gumbel(size=n)
+                Uc = V0 * (Pc * (cs[i] / (cs[i] + EAc)) * prize - cl * (1 - Pc)) - SHELL["DIST"] * L[i] + rng.gumbel(size=n)
             Uc[EAc <= 0] = -np.inf; Us[i] = -np.inf; Uc[i] = -np.inf
             coal_mode = Uc.max() > Us.max(); U = Uc if coal_mode else Us
         elif E.get("pos"):
@@ -161,7 +193,9 @@ def simulate(world, name, cal, seed, n_wars=None, keep=True, pos_b=None, max_opp
             qP = inA[:, j] if coal_mode else np.zeros(n); qD = inB[:, j]
             actP = rng.random(n) < qP; actD = rng.random(n) < qD
             capP, capD, ecapP, ecapD = cs[actP].sum(), cs[actD].sum(), cs @ qP, cs @ qD
-            p_A = (cs[i] + capP) / (cs[i] + capP + cs[j] + ecapD); p_T = (cs[i] + ecapP) / (cs[i] + ecapP + cs[j] + capD)
+            gd = par.get("GD", 1.0)
+            p_A = tul(cs[i] + capP, cs[j] + ecapD, gd); p_T = tul(cs[i] + ecapP, cs[j] + capD, gd)
+            p_A, p_T = float(np.clip(p_A, 1e-9, 1 - 1e-9)), float(np.clip(p_T, 1e-9, 1 - 1e-9))
             # Dec 28: activation uncertainty alone almost never splits beliefs for solo wars (war rate ceiling ~0.1%), so each side also
             # reads capability with private noise (as B1, SIG_C_NET on the logit scale); the network part is the activation of ties
             sgc = par.get("SIG_C_NET", 0.5)
@@ -208,7 +242,10 @@ def simulate(world, name, cal, seed, n_wars=None, keep=True, pos_b=None, max_opp
                     MB, RB = w["M"][Bs].mean(), w["R"][Bs].mean()
                     s0.append(np.column_stack([tAk, tBk, lAk, (w["M"][k] - MB) / S_M, (w["R"][k] - RB) / w["sR"], ya]))
             else:
-                pa, pb = jp(jr, par, cal["A0"], tAk, tBk, lAk, lBk, capA, capB, cs[k])
+                if jr == "TH":
+                    pa, pb = jp_th(par, cal["A0"], tAk, tBk, lAk, lBk, capA, capB, w["Rstd"][A].mean(), w["Rstd"][Bs].mean(), cs[k], V0)
+                else:
+                    pa, pb = jp(jr, par, cal["A0"], tAk, tBk, lAk, lBk, capA, capB, cs[k])
                 u = rng.random(len(k)); ya = u < pa; yb = (~ya) & (u < pa + pb)
                 if keep:
                     MA, MB, RA, RB = MA0, MB0, RA0, RB0
