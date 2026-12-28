@@ -336,6 +336,6 @@ if __name__ == "__main__":
     for r in range(a.reps):
         o = run_replicate(world, a.entry, cal, a.seed + r, pos_b=pos_b); res.append(o)
         print(f"[{a.entry}] rep {r} H2_D {o['H2_D'][0]:.2f} H3_MB {o['H3_MB'][0]:.2f} coal {o['coal_share']:.3f} {o['secs']:.0f}s", flush=True)
-    flat = [{k: (v[0] if isinstance(v, tuple) else v) for k, v in o.items()} | {k + "_se": v[1] for k, v in o.items() if isinstance(v, tuple)} for o in res]
+    flat = [{**{k: (v[0] if isinstance(v, tuple) else v) for k, v in o.items()}, **{k + "_se": v[1] for k, v in o.items() if isinstance(v, tuple)}} for o in res]
     pd.DataFrame(flat).to_csv(a.out, index=False)
     print("BT_DONE", a.out)

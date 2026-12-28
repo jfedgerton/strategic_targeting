@@ -33,7 +33,7 @@ q = bt.stage1_quantities(b, V); q.update(bt.realized_stage1(world, s1))
 for k, v in q.items():
     print(k, v)
 os.makedirs(a.out_dir, exist_ok=True)
-json.dump({k: (list(v) if isinstance(v, tuple) else v) for k, v in q.items()} | {"n_used": len(s1), "n_dropped": drop},
+json.dump({**{k: (list(v) if isinstance(v, tuple) else v) for k, v in q.items()}, "n_used": len(s1), "n_dropped": drop},
           open(os.path.join(a.out_dir, "reference.json"), "w"), indent=1)
 json.dump(dict(bil=list(b[0:5]), coal=list(b[5:10]), logD=float(b[10]), contig=float(b[11])), open(os.path.join(a.out_dir, "pos_coef.json"), "w"), indent=1)
 print("REF_DONE")
