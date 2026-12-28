@@ -61,7 +61,10 @@ FP <- c(FP, list(
   H7b = list(label = "Target trait lowers target-side joining", quantity = "S2.B.theta", v = th("B"), sign = "negative")))
 
 ## ---- descriptive targets: coalition share and the realized-gap pattern ----------------------------------------------------------------
-X <- as.data.table(E1$X); ch <- X[chosen == 1L & alt > 0L]
+X <- as.data.table(E1$X); stopifnot(all(c("dM_bil", "dM_coal") %in% names(X)))
+## the export carries the gap in the column of the row's mode (dM_bil on solo rows, dM_coal on coalition rows, 0 elsewhere)
+stopifnot(X[alt == 1L, all(dM_coal == 0)], X[alt == 2L, all(dM_bil == 0)]); X[, dM := dM_bil + dM_coal]
+ch <- X[chosen == 1L & alt > 0L]; stopifnot(nrow(ch) > 0L)
 ## within each war decision: the chosen target's dM rank among that stratum's sampled targets (share of targets with a larger dM, i.e.
 ## weaker); "stronger end of the choice set" = HIGH share (most alternatives are weaker than the target chosen);
 ## "still weaker in absolute terms" = dM > 0 (attacker minus target)
