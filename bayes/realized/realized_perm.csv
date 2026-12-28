@@ -1,0 +1,9 @@
+stage,pair,measure,diff,p
+1,Coalition - Solo,weak,0.0950682488510871,0.1445
+1,Coalition - Solo,lessemb,0.293161396529254,0.0035
+2,Defender-side - Attacker-side,weak,0.0195382680560546,0.8335
+2,Defender-side - Attacker-side,lessemb,-0.0113636363636364,0.9815
+2,Co-originator - Attacker-side,weak,-0.0831102316377605,0.201
+2,Co-originator - Attacker-side,lessemb,0.1101152368758,0.624
+2,Co-originator - Defender-side,weak,-0.102648499693815,0.147
+2,Co-originator - Defender-side,lessemb,0.121478873239437,0.2915

@@ -106,26 +106,40 @@ for ax, tie in zip(axes, ["Ties to own side", "Ties to opposing side"]):
     ax.set_yticks(range(3)); ax.set_yticklabels(list(sub.role)); ax.set_ylim(-0.6, 2.6); ax.invert_yaxis(); ax.set_xlim(-0.75, 0.95)
 p = os.path.join(a.out, "fig_H2c_ties.png"); fig.savefig(p, dpi=300); plt.close(fig); print("wrote", p)
 
-# ---- H1c and H2d realized shares ----------------------------------------------------------------------------------------------------
-S = pd.read_csv(os.path.join(a.in_dir, "realized_shares.csv"))
+# ---- H1c and H2d realized shares with benchmarks -------------------------------------------------------------------------------------
+# ../realized/realized_tests.csv (bayes/realized/realized_tests.R): realized share with a war-clustered 95% bootstrap interval; "chance" =
+# expected share if the opponent were drawn at random from the options actually available; "model" = rung-2c posterior predictive (95%).
+R = pd.read_csv(os.path.join(a.in_dir, "..", "realized", "realized_tests.csv"))
+assert set(R.measure) == {"weak", "lessemb"} and len(R) == 12
 
 
-def sharefig(rows, fname, lab_w, lab_r):
-    fig, axes = plt.subplots(1, 2, figsize=(7.2, 0.75 * len(rows) + 1.0), sharey=True, layout="constrained")
-    for ax, (col, xl) in zip(axes, [("share_stronger", lab_w), ("share_more_central", lab_r)]):
-        for j, (rl, short) in enumerate(rows):
-            r = S[S.role_lab == rl].iloc[0]
-            ax.errorbar(r[col], j, xerr=[[r[col] - r[col + "_lo"]], [r[col + "_hi"] - r[col]]], fmt=MK[j], color=D2[j], ms=6, capsize=3, lw=1.4)
-            ax.text(r[col + "_hi"] + 0.02, j, f"{r[col]:.2f}", va="center", fontsize=7)
-        ax.axvline(0.5, color="#6B6B6B", lw=0.8, ls="--"); ax.set_xlim(0.25, 1.0); ax.set_title(xl)
-        ax.set_xlabel("Share of choices")
-        ax.set_yticks(range(len(rows))); ax.set_yticklabels([f"{s}\n(n = {int(S[S.role_lab == rl].n.iloc[0])})" for rl, s in rows])
-        ax.set_ylim(-0.6, len(rows) - 0.4); ax.invert_yaxis()
+def sharefig(stage, roles, fname, titles):
+    fig, axes = plt.subplots(1, 2, figsize=(7.2, 0.8 * len(roles) + 1.3), sharey=True, layout="constrained")
+    for ax, v in zip(axes, ["weak", "lessemb"]):
+        for j, (rl, short) in enumerate(roles):
+            r = R[(R.stage == stage) & (R.role == rl) & (R.measure == v)]; assert len(r) == 1; r = r.iloc[0]
+            col = D2[j] if j < 3 else "#4D4D4D"; mk = MK[j] if j < 3 else "D"
+            ax.errorbar(r.share, j, xerr=[[r.share - r.lo], [r.hi - r.share]], fmt=mk, color=col, ms=6, capsize=3, lw=1.4,
+                        label="Realized (95%, war-clustered)" if j == 0 else None)
+            if pd.notna(r.avail):
+                ax.plot(r.avail, j - 0.28, "D", mfc="white", mec="black", ms=5, label="Chance, given available options")
+            if pd.notna(r.pp):
+                ax.errorbar(r.pp, j + 0.28, xerr=[[r.pp - r.pp_lo], [r.pp_hi - r.pp]], fmt="x", color="black", ms=5, capsize=2, lw=0.9,
+                            label="Model prediction (95%)")
+        ax.axvline(0.5, color="#6B6B6B", lw=0.8, ls="--"); ax.set_xlim(0.25, 1.0); ax.set_title(titles[v]); ax.set_xlabel("Share of choices")
+        ax.set_yticks(range(len(roles))); ax.set_yticklabels([f"{s}\n(n = {int(R[(R.stage == stage) & (R.role == rl)].n.iloc[0])})" for rl, s in roles])
+        ax.set_ylim(-0.7, len(roles) - 0.3); ax.invert_yaxis()
+    h, l = [], []
+    for ax in axes:
+        for hh, ll in zip(*ax.get_legend_handles_labels()):
+            if ll not in l: h.append(hh); l.append(ll)
+    fig.legend(h, l, loc="outside lower center", ncols=3, frameon=False, fontsize=7)
     p = os.path.join(a.out, fname); fig.savefig(p, dpi=300); plt.close(fig); print("wrote", p)
 
 
-sharefig([("Solo initiators", "Solo"), ("Coalition initiators", "Coalition")], "fig_H1c_realized.png",
-         "Wars against a weaker target", "Wars against a less embedded target")
-sharefig([("Attacker-side joiners", "Attacker-side"), ("Defender-side joiners", "Defender-side"), ("Co-originators", "Co-originator")],
-         "fig_H2d_realized.png", "Joins against a weaker opponent", "Joins against a less embedded opponent")
+sharefig(1, [("Solo", "Solo"), ("Coalition", "Coalition")], "fig_H1c_realized.png",
+         {"weak": "Wars against a weaker target", "lessemb": "Wars against a less embedded target"})
+sharefig(2, [("Attacker-side", "Attacker-side"), ("Defender-side", "Defender-side"), ("Co-originator", "Co-originator"),
+             ("A and B pooled", "Attacker- and\ndefender-side")], "fig_H2d_realized.png",
+         {"weak": "Joins against a weaker opponent", "lessemb": "Joins against a less embedded opponent"})
 print("PLOT_HYPOTHESES_DONE")

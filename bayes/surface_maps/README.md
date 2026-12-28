@@ -16,5 +16,5 @@ Comparisons are within a stage only. Significance is one-sided at 0.95 / 0.05; B
 `python bayes/surface_maps/plot_hypotheses.py` writes `fig_H1ab_lines.png`, `fig_H2ab_lines.png` (AME surfaces along the strength gap,
 the embeddedness gap and the diagonal, 90% bands), `fig_H2c_ties.png` (rung-2c tie coefficients, 95% intervals) and
 `fig_H1c_realized.png`, `fig_H2d_realized.png` (realized shares with 95% bootstrap intervals, seed 123).
-Extra inputs: `ties_RUNG2C.csv` (from `bayes/out_rung2b_fmid/rung2c_compare.csv`) and `realized_shares.csv`
-(realized-position shares, `goal == "All"`). The script asserts the coalition - solo diagonal (1.697) before drawing.
+Extra inputs: `ties_RUNG2C.csv` (from `bayes/out_rung2b_fmid/rung2c_compare.csv`) and the realized tests
+(see `bayes/realized/realized_tests.csv`, written by `realized_tests.R`). The script asserts the coalition - solo diagonal (1.697) before drawing.
