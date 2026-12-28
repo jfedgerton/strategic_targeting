@@ -1,6 +1,7 @@
 #!/bin/bash
 #SBATCH --job-name=bt_entry
-#SBATCH --partition=open
+#SBATCH --account=open
+#SBATCH --partition=basic
 #SBATCH --requeue
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=1
