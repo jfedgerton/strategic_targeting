@@ -81,10 +81,10 @@ perm <- function(d, a, b, v) {   # roles a vs b; swap whole disputes' label vect
     mean(d[[v]][r == a]) - mean(d[[v]][r == b]) })
   c(diff = obs, p = mean(abs(null) >= abs(obs) - 1e-12)) }
 res <- list()
-add <- function(stage, role, v, d, avcol, ppv) {
-  x <- d[role == !!role]; est <- mean(x[[v]]); bs <- cboot(x, function(z) mean(z[[v]]))
+add <- function(stage, rname, v, d, avcol, ppv) {
+  x <- d[d$role == rname]; est <- mean(x[[v]]); bs <- cboot(x, function(z) mean(z[[v]]))
   av <- if (!is.null(avcol) && avcol %in% names(x) && any(!is.na(x[[avcol]]))) mean(x[[avcol]], na.rm = TRUE) else NA_real_
-  res[[length(res) + 1L]] <<- data.table(stage, role, measure = v, n = nrow(x), n_disp = uniqueN(x$clus), share = est,
+  res[[length(res) + 1L]] <<- data.table(stage, role = rname, measure = v, n = nrow(x), n_disp = uniqueN(x$clus), share = est,
     lo = quantile(bs, .025), hi = quantile(bs, .975), p_vs_half = mean(bs <= 0.5), avail = av,
     pp = if (is.null(ppv)) NA_real_ else mean(ppv), pp_lo = if (is.null(ppv)) NA_real_ else quantile(ppv, .025),
     pp_hi = if (is.null(ppv)) NA_real_ else quantile(ppv, .975)) }
