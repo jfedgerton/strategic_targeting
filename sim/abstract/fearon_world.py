@@ -27,6 +27,7 @@ Joining (each war, one round, after onset)
   Coalition partners co-originate with probability w_ki (1 - w_kj). Other states join A, B or stay out with bt.jp_th
   (spoils share x Tullock chance - CL (1 - chance) + ties; embeddedness weight LAM * SUB), intercept A0.
 
+Spoils dilution (--kappa, Dec 28): joiner spoils share (cap_k / (cap_side + cap_k)) ** KAPPA; 1 = proportional (bt.jp_th), 0 = fixed.
 Sweep: Latin hypercube over RHO U(0, 0.9), GD U(1, 3), S U(0.05, 0.5), C U(0.05, 0.15); each draw run with SUB = 0 and SUB = 1.
 Outputs read from the choices, per draw and SUB: wars by mode; mean target gaps dM = (M_i - M_j)/sd(M), dR = (R_i - R_j)/sd(R)
 (sd within the round); share weaker / less embedded / in the diagonal corner (target stronger and less embedded); the same for the
@@ -47,6 +48,19 @@ FIX = dict(N=30, ROUNDS=20, LAM=0.5, CL=0.1, A0=-2.0, V0=4.0)
 SWEEP = dict(RHO=(0.0, 0.9), GD=(1.0, 3.0), S=(0.05, 0.5), C=(0.05, 0.15))
 
 
+def jp_dil(par, a0, tS, tO, lS, lO, capS, capO, rzS, rzO, csk, V0, kappa):
+    """bt.jp_th with spoils share (csk / (capS + csk)) ** kappa: kappa = 1 is proportional (bt.jp_th), 0 a fixed prize per joiner.
+    Also returns the spoils gap and the tie-and-distance gap between the two sides, for the diagnostic."""
+    BT, BO, GA, g, cl, lam = bt.SHELL["BT"], bt.SHELL["BO"], bt.SHELL["GAMMA"], par["GD"], par["CL"], par["LAM"]
+    eS, eO = capS * np.exp(lam * rzS), capO * np.exp(lam * rzO)
+    PS = bt.tul(eS + csk, eO, g); PO = bt.tul(eO + csk, eS, g)
+    vS = V0 * ((csk / (capS + csk)) ** kappa * PS - cl * (1 - PS)); vO = V0 * ((csk / (capO + csk)) ** kappa * PO - cl * (1 - PO))
+    wS = BT * tS - BO * tO - GA * lS; wO = BT * tO - BO * tS - GA * lO
+    uS, uO = a0 + wS + vS, a0 + wO + vO
+    m = np.maximum(0.0, np.maximum(uS, uO)); xS, xO, x0 = np.exp(uS - m), np.exp(uO - m), np.exp(-m)
+    return xS / (x0 + xS + xO), xO / (x0 + xS + xO), vS - vO, wS - wO
+
+
 def lhs(n, rng):
     out = {}
     for k, (lo, hi) in SWEEP.items():
@@ -62,13 +76,13 @@ def eu_fearon(P, pi, cA, cB):
     return pW * (P * pi - cA) + (1 - pW) * d, d, pW
 
 
-def run_draw(par, sub, seed, keep_rows=False):
+def run_draw(par, sub, seed, keep_rows=False, kappa=1.0):
     rng = np.random.default_rng(seed); n = FIX["N"]; gd = par["GD"]; lam = FIX["LAM"] * sub
     pos = rng.uniform(size=(n, 2)); D = np.sqrt(((pos[:, None] - pos[None]) ** 2).sum(-1)); L = np.log(1000 * D + 1.0)
     mu = rng.normal(0, 1.5, n); zs = (mu - mu.mean()) / mu.std()
     z = par["RHO"] * zs + np.sqrt(1 - par["RHO"] ** 2) * rng.standard_normal(n)
     M = mu.copy(); off = ~np.eye(n, dtype=bool)
-    wars, joins, cset = [], [], []
+    wars, joins, cset, diag_ = [], [], [], []
     for t in range(FIX["ROUNDS"]):
         M = mu + 0.9 * (M - mu) + rng.normal(0, 0.2, n)
         eta = -1.5 + z[:, None] + z[None, :] - 4 * D + rng.normal(0, 0.5, (n, n)); eta = (eta + eta.T) / 2
@@ -111,7 +125,9 @@ def run_draw(par, sub, seed, keep_rows=False):
             tA = W[np.ix_(k, A)].mean(1); tB = W[np.ix_(k, B)].mean(1); lA = L[np.ix_(k, A)].min(1); lB = L[np.ix_(k, B)].min(1)
             capA, capB = eff[A].sum(), eff[B].sum()
             jpar = dict(GD=gd, CL=FIX["CL"], LAM=lam)
-            pa, pb = bt.jp_th(jpar, FIX["A0"], tA, tB, lA, lB, capA, capB, Rstd[A].mean(), Rstd[B].mean(), cap[k], FIX["V0"])
+            pa, pb, gv, gw = jp_dil(jpar, FIX["A0"], tA, tB, lA, lB, capA, capB, Rstd[A].mean(), Rstd[B].mean(), cap[k], FIX["V0"], kappa)
+            strongA = capA > capB
+            diag_.append(np.column_stack([np.where(strongA, gv, -gv), np.where(strongA, gw, -gw)]))   # gaps toward the stronger side
             uu = rng.random(len(k)); ya = uu < pa; yb = (~ya) & (uu < pa + pb)
             for kk, a_, b_, ta, tb in zip(k, ya, yb, tA, tB):
                 if a_ or b_:
@@ -119,11 +135,13 @@ def run_draw(par, sub, seed, keep_rows=False):
                     joins.append((int(a_), int(s_strong), int(s_tied), int(capA > capB), int(ta > tb)))
             wars.append(dict(t=t, i=i, j=j, coal=int(coal), dM=dM[i, j], dR=dR[i, j], P=P_, pW=pWc[i, j] if coal else pWs[i, j],
                              n_co=len(A) - 1, n_A=int(ya.sum()), n_B=int(yb.sum())))
+    dg = np.vstack(diag_) if diag_ else np.zeros((0, 2))
     return pd.DataFrame(wars), pd.DataFrame(joins, columns=["A", "strong", "tied", "A_stronger", "A_tied"]), \
-        pd.DataFrame(cset, columns=["coal", "dM", "dR", "weaker", "lessemb", "diag"])
+        pd.DataFrame(cset, columns=["coal", "dM", "dR", "weaker", "lessemb", "diag"]), \
+        pd.DataFrame(dg, columns=["spoils_gap", "tie_gap"])
 
 
-def summarise(wv, jv, cs):
+def summarise(wv, jv, cs, dg=None):
     out = dict(n_wars=len(wv), n_opps=len(cs))
     if len(wv) == 0:
         return out
@@ -138,7 +156,12 @@ def summarise(wv, jv, cs):
             out[f"{lab}_set_{v}"] = g[v].mean() if len(g) else np.nan
     for v in ("dM", "dR", "weaker", "lessemb", "diag"):
         out[f"cs_diff_{v}"] = out["coal_" + v] - out["solo_" + v]
+    if dg is not None and len(dg):   # potential joiners: payoff gaps toward the stronger side (spoils part vs ties-and-distance part)
+        out["spoils_gap_med"] = dg.spoils_gap.median(); out["abs_tie_gap_med"] = dg.tie_gap.abs().median()
+        out["spoils_favours_strong"] = (dg.spoils_gap > 0).mean()
+        out["spoils_dominates"] = (dg.spoils_gap.abs() > dg.tie_gap.abs()).mean()
     if len(jv):
+        out["join_strong_all"] = jv.strong.mean()
         for lab, g in (("A", jv[jv.A == 1]), ("B", jv[jv.A == 0])):
             out[f"n_join{lab}"] = len(g); out[f"join{lab}_strong"] = g.strong.mean() if len(g) else np.nan
             out[f"join{lab}_tied"] = g.tied.mean() if len(g) else np.nan
@@ -149,6 +172,7 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--draws", type=int, default=2000); ap.add_argument("--seed", type=int, default=123)
     ap.add_argument("--out", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "out"))
+    ap.add_argument("--kappa", type=float, default=1.0, help="spoils dilution: 1 proportional (bt.jp_th), 0 fixed prize per joiner")
     ap.add_argument("--keep", type=int, default=100, help="draws whose war rows are kept for the estimator check")
     a = ap.parse_args(); os.makedirs(a.out, exist_ok=True)
     rng = np.random.default_rng(a.seed); grid = lhs(a.draws, rng); grid.insert(0, "draw", np.arange(a.draws))
@@ -157,8 +181,8 @@ if __name__ == "__main__":
     for _, g in grid.iterrows():
         for sub in (0, 1):
             try:
-                wv, jv, cs = run_draw(g, sub, a.seed + int(g.draw))
-                s = summarise(wv, jv, cs); s.update(draw=int(g.draw), SUB=sub, status="ok")
+                wv, jv, cs, dg = run_draw(g, sub, a.seed + int(g.draw), kappa=a.kappa)
+                s = summarise(wv, jv, cs, dg); s.update(draw=int(g.draw), SUB=sub, KAPPA=a.kappa, status="ok")
                 if g.draw < a.keep and len(wv):
                     keep.append(wv.assign(draw=int(g.draw), SUB=sub))
             except Exception as e:  # record failures, keep going
@@ -167,9 +191,10 @@ if __name__ == "__main__":
         if g.draw % 200 == 0:
             print(f"draw {int(g.draw)} ({time.time() - t0:.0f}s, fails {fails})", flush=True)
     res = grid.merge(pd.DataFrame(rows), on="draw")
-    res.to_csv(f"{a.out}/fearon_sweep.csv", index=False)
+    tag = "" if a.kappa == 1.0 else f"_k{a.kappa:g}"
+    res.to_csv(f"{a.out}/fearon_sweep{tag}.csv", index=False)
     if keep:
-        pd.concat(keep).to_csv(f"{a.out}/fearon_wars_kept.csv", index=False)
+        pd.concat(keep).to_csv(f"{a.out}/fearon_wars_kept{tag}.csv", index=False)
     ok = res[res.status == "ok"]
     print(f"done: {len(res)} runs, {fails} failures, {(ok.n_wars > 0).mean():.3f} with wars; {time.time() - t0:.0f}s")
     assert fails == 0, "some runs failed: see status column"
