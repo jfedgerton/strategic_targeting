@@ -86,14 +86,15 @@ def jp(entry, par, a0, tS, tO, lS, lO, capS, capO, csk):
 
 
 # ---- one replicate ---------------------------------------------------------------------------------------------------------------
-def simulate(world, name, cal, seed, n_wars=None, keep=True, pos_b=None):
+def simulate(world, name, cal, seed, n_wars=None, keep=True, pos_b=None, max_opps=None):
     E = ENTRIES[name]; par = dict(E); jr = E["join"]; R_ = SHELL["ROUNDS"]
     rng = np.random.default_rng(seed); n_wars = n_wars or SHELL["N_WARS"]
     years = np.array(sorted(world)); yw = np.array([world[y]["n"] for y in years], float); yw /= yw.sum()
     V0 = E.get("V0", SHELL["V0"]); phi = E.get("PHI", 0.0); rho = SHELL["RHO"]; zc = {}
-    s1, s2, joins = [], [], []
+    s1, s2, s0 = [], [], []
     d = dict(opps=0, attacks=0, wars=0, coal=0, joinA=0, joinB=0, coorig=0)
-    while d["wars"] < n_wars:
+    max_opps = max_opps or 10 ** 9
+    while d["wars"] < n_wars and d["opps"] < max_opps:
         y = int(rng.choice(years, p=yw)); w = world[y]; n = w["n"]
         if n < 3:
             continue
@@ -146,6 +147,9 @@ def simulate(world, name, cal, seed, n_wars=None, keep=True, pos_b=None):
                 pa, _ = jp(jr, par, cal["A0_O"], tAk, tBk, lAk, lBk, capA, capB, cs[k]); ya = rng.random(len(k)) < pa; yb = np.zeros(len(k), bool)
                 if ya.any():
                     coal = True; d["coorig"] += int(ya.sum())
+                if keep:
+                    MB, RB = w["M"][Bs].mean(), w["R"][Bs].mean()
+                    s0.append(np.column_stack([tAk, tBk, lAk, (w["M"][k] - MB) / S_M, (w["R"][k] - RB) / w["sR"], ya]))
             else:
                 pa, pb = jp(jr, par, cal["A0"], tAk, tBk, lAk, lBk, capA, capB, cs[k])
                 u = rng.random(len(k)); ya = u < pa; yb = (~ya) & (u < pa + pb)
@@ -157,11 +161,13 @@ def simulate(world, name, cal, seed, n_wars=None, keep=True, pos_b=None):
                                                np.full(len(k), np.log(len(Bs))), lAk, lBk, gA_m, gA_r, gB_m, gB_r, ya, yb]))
                 d["joinA"] += int(ya.sum()); d["joinB"] += int(yb.sum())
             A += list(k[ya]); Bs += list(k[yb]); part[k[ya | yb]] = True
+        if E.get("pos"):
+            coal = bool(coal_mode)   # positive control: the mode is drawn, not coded from month-0 joins
         d["coal"] += int(coal)
         if keep:
             s1.append((y, i, j, int(coal)))
         d["wars"] += 1
-    return s1, (np.vstack(s2) if s2 else None), d
+    return s1, (np.vstack(s2) if s2 else None), d, (np.vstack(s0) if s0 else None)
 
 
 # ---- fits --------------------------------------------------------------------------------------------------------------------------
@@ -225,11 +231,33 @@ def fit_stage2(rows):
     a = np.zeros(len(b)); a[pA + 2] = 1; out["H3_TB"] = lin(a)         # B: opposing tie = tie to the attacker side
     Aw = np.zeros((5, len(b))); Aw[:, sA] = np.eye(5); Aw[:, sB] = -np.eye(5); dd = Aw @ b
     out["W_A_B"] = float(dd @ np.linalg.pinv(Aw @ V @ Aw.T) @ dd)
-    # realized gaps on the joins (months 1+): share of joins whose opponent is stronger / more embedded
-    gm = np.concatenate([gAm[yA == 1], gBm[yB == 1]]); gr = np.concatenate([gAr[yA == 1], gBr[yB == 1]])
-    out["H3_absM"] = float(np.mean(gm < 0) - 0.5) if len(gm) else np.nan
-    out["H3_absR"] = float(np.mean(gr < 0) - 0.5) if len(gr) else np.nan
-    return out
+    surfs = dict(A=(b[sA], V[sA, sA]), B=(b[sB], V[sB, sB]))
+    joins = (np.concatenate([gAm[yA == 1], gBm[yB == 1]]), np.concatenate([gAr[yA == 1], gBr[yB == 1]]))
+    return out, surfs, joins
+
+
+def logit_fit(X, y, it=60):
+    b = np.zeros(X.shape[1]); b[0] = np.log(max(y.mean(), 1e-4) / (1 - max(y.mean(), 1e-4)))
+    for _ in range(it):
+        p = 1 / (1 + np.exp(-(X @ b))); g = X.T @ (y - p); H = (X * (p * (1 - p))[:, None]).T @ X
+        step = np.linalg.lstsq(H, g, rcond=None)[0]; b = b + step
+        if np.max(np.abs(step)) < 1e-8:
+            break
+    p = 1 / (1 + np.exp(-(X @ b))); V = np.linalg.pinv((X * (p * (1 - p))[:, None]).T @ X)
+    return b, V
+
+
+def fit_O(rows0):
+    """co-originators (month 0): logit join-A-at-onset vs stay out; own tie (to A), opposing tie, log distance, gap surface vs side B."""
+    tA, tB, lA, gm, gr, y = (rows0[:, c] for c in range(6))
+    X = np.column_stack([np.ones(len(y)), tA, tB, lA, surf(gm, gr)]); b, V = logit_fit(X, y)
+    out = {}
+    def lin(a):
+        return float(a @ b), float(np.sqrt(max(a @ V @ a, 0)))
+    for nm_, (dm, dr) in {"M": (-1, 0), "R": (0, -1), "D": (1, 1)}.items():
+        a = np.zeros(len(b)); a[4:9] = pt_w(dm, dr); out[f"H3_{nm_}O"] = lin(a)
+    a = np.zeros(len(b)); a[1] = 1; out["H3_TO"] = lin(a)
+    return out, b[4:9], V[4:9, 4:9], gm[y == 1], gr[y == 1]
 
 
 def realized_stage1(world, s1):
@@ -238,11 +266,22 @@ def realized_stage1(world, s1):
     return dict(H2_absM=float(np.mean(dm[co == 1] > 0) - np.mean(dm[co == 0] > 0)), H2_absR=float(np.mean(dr[co == 1] > 0) - np.mean(dr[co == 0] > 0)))
 
 
+def wald_sep(b1, V1, b2, V2):
+    """surfaces from separate fits on disjoint rows: covariance block-diagonal (an approximation: same wars)."""
+    d = b1 - b2
+    return float(d @ np.linalg.pinv(V1 + V2) @ d)
+
+
 def run_replicate(world, name, cal, seed, pos_b=None):
     t0 = time.time()
-    s1, rows, d = simulate(world, name, cal, seed, pos_b=pos_b)
+    s1, rows, d, rows0 = simulate(world, name, cal, seed, pos_b=pos_b)
     b1, V1 = fit_stage1(world, s1)
-    out = dict(entry=name, seed=seed, **cal, **stage1_quantities(b1, V1), **realized_stage1(world, s1), **fit_stage2(rows))
+    o2, surfs, (jm, jr_) = fit_stage2(rows)
+    oO, bO, VO, om, or_ = fit_O(rows0)
+    gm = np.concatenate([jm, om]); gr = np.concatenate([jr_, or_])
+    out = dict(entry=name, seed=seed, **cal, **stage1_quantities(b1, V1), **realized_stage1(world, s1), **o2, **oO)
+    out.update(W_A_O=wald_sep(*surfs["A"], bO, VO), W_B_O=wald_sep(*surfs["B"], bO, VO),
+               H3_absM=float(np.mean(gm < 0) - 0.5), H3_absR=float(np.mean(gr < 0) - 0.5))
     out.update(coal_share=d["coal"] / d["wars"], joiners_per_war=(d["joinA"] + d["joinB"]) / d["wars"], war_rate=d["wars"] / d["opps"],
                concession=1 - d["wars"] / max(d["attacks"], 1), secs=time.time() - t0)
     return out
@@ -261,23 +300,27 @@ def bisect(f, lo, hi, target, steps, label):
     return (lo + hi) / 2
 
 
-def calibrate(world, name, seed, n_pilot=150, steps=7, pos_b=None):
+def calibrate(world, name, seed, n_pilot=400, steps=8, pos_b=None):
     cal = dict(A0=-6.0, A0_O=-8.0, KAPPA0=2.0)
-    sim = lambda c: simulate(world, name, c, seed, n_wars=n_pilot, keep=False, pos_b=pos_b)[2]
+    # joining moments on a fixed number of wars (opportunities capped so a rare-war setting cannot run forever);
+    # the war rate on a fixed number of opportunities
+    n_opp = int(round(n_pilot / TARGETS["war_rate"]))
+    sim = lambda c: simulate(world, name, c, seed, n_wars=n_pilot, keep=False, pos_b=pos_b, max_opps=20 * n_opp)[2]
+    simo = lambda c: simulate(world, name, c, seed, n_wars=10 ** 9, keep=False, pos_b=pos_b, max_opps=n_opp)[2]
     for _ in range(2):
-        cal["A0"] = bisect(lambda a: (lambda d: (d["joinA"] + d["joinB"]) / d["wars"])(sim({**cal, "A0": a})), -14.0, 8.0,
+        cal["A0"] = bisect(lambda a: (lambda d: (d["joinA"] + d["joinB"]) / max(d["wars"], 1))(sim({**cal, "A0": a})), -14.0, 8.0,
                            TARGETS["joiners_per_war"], steps, "A0")
-        cal["A0_O"] = bisect(lambda a: (lambda d: d["coal"] / d["wars"])(sim({**cal, "A0_O": a})), -14.0, 8.0, TARGETS["coal_share"], steps, "A0_O")
-        cal["KAPPA0"] = bisect(lambda k: -(lambda d: d["wars"] / d["opps"])(sim({**cal, "KAPPA0": k})), -4.0, 12.0, -TARGETS["war_rate"], steps, "KAPPA0")
+        cal["A0_O"] = bisect(lambda a: (lambda d: d["coal"] / max(d["wars"], 1))(sim({**cal, "A0_O": a})), -14.0, 8.0, TARGETS["coal_share"], steps, "A0_O")
+        cal["KAPPA0"] = bisect(lambda k: -(lambda d: d["wars"] / d["opps"])(simo({**cal, "KAPPA0": k})), -4.0, 12.0, -TARGETS["war_rate"], steps, "KAPPA0")
     return cal
 
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("--world", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "threshold_tournament", "world"))
+    ap.add_argument("--world", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "threshold_tournament", "world_gz"))
     ap.add_argument("--entry", required=True, choices=list(ENTRIES)); ap.add_argument("--reps", type=int, default=50)
     ap.add_argument("--seed", type=int, default=123); ap.add_argument("--out", required=True)
-    ap.add_argument("--n_wars", type=int, default=None); ap.add_argument("--pilot", type=int, default=150)
+    ap.add_argument("--n_wars", type=int, default=None); ap.add_argument("--pilot", type=int, default=400)
     ap.add_argument("--pos_coef", default=None, help="json with bil/coal surfaces + logD/contig (POS entry only)")
     a = ap.parse_args()
     if a.n_wars:
