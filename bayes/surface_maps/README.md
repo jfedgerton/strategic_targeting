@@ -10,3 +10,11 @@ Within-stage targeting surfaces and where roles differ significantly, from Bayes
 
 The committed CSVs are the Dec 28 export; the plot script reproduces the committed PNGs from them (coalition - solo diagonal 1.697).
 Comparisons are within a stage only. Significance is one-sided at 0.95 / 0.05; Bayes panels use a normal approximation to the posterior.
+
+## One figure per hypothesis (`plot_hypotheses.py`)
+
+`python bayes/surface_maps/plot_hypotheses.py` writes `fig_H1ab_lines.png`, `fig_H2ab_lines.png` (AME surfaces along the strength gap,
+the embeddedness gap and the diagonal, 90% bands), `fig_H2c_ties.png` (rung-2c tie coefficients, 95% intervals) and
+`fig_H1c_realized.png`, `fig_H2d_realized.png` (realized shares with 95% bootstrap intervals, seed 123).
+Extra inputs: `ties_RUNG2C.csv` (from `bayes/out_rung2b_fmid/rung2c_compare.csv`) and `realized_shares.csv`
+(realized-position shares, `goal == "All"`). The script asserts the coalition - solo diagonal (1.697) before drawing.

@@ -68,8 +68,8 @@ VMAX = 4.0
 plt.rcParams.update({"font.size": 9, "axes.titlesize": 9, "axes.labelsize": 9, "xtick.labelsize": 7, "ytick.labelsize": 7,
                      "axes.spines.top": False, "axes.spines.right": False, "hatch.color": "#A0A0A0", "hatch.linewidth": 0.35,
                      "savefig.bbox": "tight", "pdf.fonttype": 42})
-LABEL = {"RUNG2C": "Bayes 2c (AME)", "MAIN": "Main model"}[a.model]
-NOTE = f"{LABEL}. Unhatched = significant (blue higher, orange lower); hatched = no difference"
+LABEL = ""
+NOTE = "Unhatched = significant (blue higher, orange lower); hatched = no difference"
 
 
 def draw(grid, fname, title, ylab):

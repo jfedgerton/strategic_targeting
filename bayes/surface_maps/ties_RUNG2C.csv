@@ -1,0 +1,7 @@
+role,tie,term,mean,lo,hi
+Attacker-side,Ties to own side,A:mean_tie_A,0.4514468611875,0.2615833625,0.64222528925
+Attacker-side,Ties to opposing side,A:mean_tie_B,-0.164666481564817,-0.4201628085,0.09079167665
+Defender-side,Ties to own side,B:mean_tie_B,0.358007610066,0.1775401645,0.5407106185
+Defender-side,Ties to opposing side,B:mean_tie_A,-0.39558912722955,-0.64847786475,-0.1531346865
+Co-originator,Ties to own side,O:mean_tie_A,0.404307100687725,0.1422872465,0.67318728925
+Co-originator,Ties to opposing side,O:mean_tie_B,0.322225526018277,-0.1129518335,0.74069436
