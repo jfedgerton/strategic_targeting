@@ -128,14 +128,15 @@ def simulate(world, name, cal, seed, n_wars=None, keep=True, pos_b=None, max_opp
             uB = BT_ * T - BO_ * T[:, [i]] - GA_ * L + OM_ * (2 * (1 - P0[None, :]) - 1)          # k x j: side with j
             mk = np.ones((n, n), bool); mk[i, :] = False; np.fill_diagonal(mk, False)
             if par.get("smooth"):   # continuous support: probability of backing each side (the larger of the two), public
-                sc = par.get("SCALE", 1.0); qa = 1 / (1 + np.exp(-(uA - th) / sc)); qb = 1 / (1 + np.exp(-(uB - th) / sc))
+                # base rates as in the other entries: A0_O for partners (co-originators), A0 for defenders; SCALE = selectivity of support
+                sc = par.get("SCALE", 1.0); qa = 1 / (1 + np.exp(-(uA + cal["A0_O"] - th) / sc)); qb = 1 / (1 + np.exp(-(uB + cal["A0"] - th) / sc))
                 inA = np.where(mk & (uA >= uB), pi_ * qa, 0.0); inB = np.where(mk & (uB > uA), pi_ * qb, 0.0)
             else:
                 inA = (mk & (uA > th) & (uA >= uB)) * pi_; inB = (mk & (uB > th) & (uB > uA)) * pi_
             EAc = cs @ inA; EBn = cs @ inB                                       # public expected partner / defender capability
             prize = cs / (cs[i] + cs)
             Us = V0 * (cs[i] / (cs[i] + cs + EBn)) * prize - SHELL["DIST"] * L[i] + rng.gumbel(size=n)
-            Uc = V0 * ((cs[i] + EAc) / (cs[i] + EAc + cs + EBn)) * (cs[i] / (cs[i] + EAc)) * prize - SHELL["DIST"] * L[i] + cal["A0_O"] + rng.gumbel(size=n)
+            Uc = V0 * ((cs[i] + EAc) / (cs[i] + EAc + cs + EBn)) * (cs[i] / (cs[i] + EAc)) * prize - SHELL["DIST"] * L[i] + rng.gumbel(size=n)
             Uc[EAc <= 0] = -np.inf; Us[i] = -np.inf; Uc[i] = -np.inf
             coal_mode = Uc.max() > Us.max(); U = Uc if coal_mode else Us
         elif E.get("pos"):
@@ -418,7 +419,10 @@ if __name__ == "__main__":
           f"({TARGETS['joiners_per_war']:.3f}), war rate {dchk['wars'] / dchk['opps']:.4f} ({TARGETS['war_rate']:.4f}), co-originators/war {dchk['coorig'] / dchk['wars']:.3f}", flush=True)
     res = []
     for r in range(a.reps):
-        o = run_replicate(world, a.entry, cal, a.seed + r, pos_b=pos_b); o["THETA"] = ENTRIES[a.entry].get("THETA"); o["PI_ACT"] = ENTRIES[a.entry].get("PI_ACT"); res.append(o)
+        o = run_replicate(world, a.entry, cal, a.seed + r, pos_b=pos_b); o["THETA"] = ENTRIES[a.entry].get("THETA"); o["PI_ACT"] = ENTRIES[a.entry].get("PI_ACT"); o["SCALE"] = ENTRIES[a.entry].get("SCALE")
+        if a.entry == "NETC":
+            o["entry"] = f"NETC_s{ENTRIES[a.entry]['SCALE']:g}"   # one scored row per selectivity level (response curve)
+        res.append(o)
         print(f"[{a.entry}] rep {r} H2_D {o['H2_D'][0]:.2f} H3_MB {o['H3_MB'][0]:.2f} coal {o['coal_share']:.3f} {o['secs']:.0f}s", flush=True)
     flat = [{**{k: (v[0] if isinstance(v, tuple) else v) for k, v in o.items()}, **{k + "_se": v[1] for k, v in o.items() if isinstance(v, tuple)}} for o in res]
     pd.DataFrame(flat).to_csv(a.out, index=False)
