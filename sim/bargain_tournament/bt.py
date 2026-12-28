@@ -1,0 +1,298 @@
+"""Failed-bargain ABM tournament (PI-approved plan, revised Dec 27 2026 after two independent reviews).
+
+Each replicate simulates wars on the real state system (sim/threshold_tournament/world), refits simplified versions of the paper's
+two estimators, and returns the quantities frozen in sim/bargain_tournament/fingerprints.json (Dec 27 hypotheses).
+
+Shell (shared by every entry; extends sim/threshold_tournament/tt.py, whose world loader, joining kernel and Newton fits it reuses)
+  opportunity   a state-year y and an initiator i (weight cs^0.5, as tt.py; a stated, uncalibrated shell setting)
+  targeting     U_ij = V0 * P_ij * s_i * prize_ij - DIST * logD_ij + PHI * z_j + Gumbel           (tt.py)
+                P_ij = (cs_i + EA_ij) / (cs_i + EA_ij + cs_j + EB_ij), EA/EB = capability expected to join each side
+                attack the best j if U* > KAPPA0 + Gumbel (outside option)
+  bargaining    B0: every attack is a war. B1 / B2: the target sees a noisy win probability and concedes unless
+                p_hat < p - MARGIN (the initiator's demand leaves MARGIN of slack). B1 noise is on the capability odds
+                (logit p_hat = logit p + SIG_C e), B2 noise is on the expected attacker-side joiners (EA_hat = EA exp(SIG_J e)).
+                A conceded demand is no war and is never recorded, as in the data.
+  joining       month 0: third parties may co-originate (join A) with intercept A0_O; months 1..ROUNDS-1: join A or B with A0.
+                u_ks = a0 + BT tie(k,s) - BO tie(k,other) - GAMMA logD(k,s) + g_s(k)   (tt.py; g_s = mechanism term)
+  coding        coalition war = at least one co-originator in month 0 (window-1 coding of the main frame)
+  estimation    stage 1: conditional logit over all candidates, surfaces (dM, dM2, dR, dR2, dMR) by mode + logD + contiguity
+                stage 2: MNL (out / A / B) on months 1+, own tie, opposing tie, side share, log side sizes, log distance and the
+                         joiner - opponent gap surface (A: vs side B; B: vs side A), as the paper's sA_/sB_ terms
+  gaps          dM = (M_i - M_j) / S_M with the paper's pooled S_M; dR = (R_i - R_j) / sR[year], sR = the paper's year scale
+                (R/lib/s2.R s2_gap_scale) computed on the world's R. Fixed across replicates (methods review point 4).
+
+Entries (one central setting each, fixed before any run; settings grids only for the threshold sweeps):
+  NULL     targets by distance only (V0 = 0), T0 joining                      negative control
+  POS      targets from the reference fit's own surfaces, mode drawn at the observed coalition share, T0  positive control
+  B0_T3    no bargaining, mixed joining (ALPHA 0.5)
+  B1_T3    private information on capability
+  B2_T3    private information on joining
+  NOANT    initiators ignore future joiners (EA = EB = 0 in targeting), T3
+  PARIAH   B0 + hidden target trait z = -RHO R_std + sqrt(1 - RHO^2) e with PHI = 1, T3
+  B0_T0    ties-only joining
+  B0_T2    balancing joining
+Calibrated nuisance intercepts (bisection, own seed, asserted to bracket): A0 -> joiners per war (A + B), A0_O -> coalition share,
+KAPPA0 -> wars per opportunity.
+"""
+import argparse, json, os, sys, time
+import numpy as np
+import pandas as pd
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "threshold_tournament"))
+import tt  # noqa: E402  (load_world, g_term, clogit, mnl)
+
+# ---- fixed settings (never tuned to the fingerprints) ------------------------------------------------------------------------
+S_M = 3.2682                      # the paper's pooled material gap scale (staying-out log, Dec 27)
+SHELL = dict(N_WARS=539, ROUNDS=12, V0=4.0, DIST=0.5, BT=2.0, BO=2.0, GAMMA=1.0, RHO=0.6, MARGIN=0.10, SIG_C=1.0, SIG_J=1.0)
+TARGETS = dict(joiners_per_war=(121 + 184) / 544, coal_share=61 / 539, war_rate=539 / (539 + 14821))   # main frame, Dec 27 logs
+ENTRIES = {
+    "NULL":   dict(bargain="B0", join="T0", V0=0.0),
+    "POS":    dict(bargain="B0", join="T0", pos=True),
+    "B0_T3":  dict(bargain="B0", join="T3", ALPHA=0.5, OMEGA=2.0),
+    "B1_T3":  dict(bargain="B1", join="T3", ALPHA=0.5, OMEGA=2.0),
+    "B2_T3":  dict(bargain="B2", join="T3", ALPHA=0.5, OMEGA=2.0),
+    "NOANT":  dict(bargain="B0", join="T3", ALPHA=0.5, OMEGA=2.0, noant=True),
+    "PARIAH": dict(bargain="B0", join="T3", ALPHA=0.5, OMEGA=2.0, PHI=1.0),
+    "B0_T0":  dict(bargain="B0", join="T0"),
+    "B0_T2":  dict(bargain="B0", join="T2", OMEGA=2.0),
+}
+TERMS = ["dM", "dM2", "dR", "dR2", "dMR"]
+
+
+def gap_scale(v):
+    n = len(v)
+    return np.sqrt(2 * n * np.sum((v - v.mean()) ** 2) / (n * (n - 1)))
+
+
+def load(folder):
+    w = tt.load_world(folder)
+    for y in w:
+        w[y]["sR"] = gap_scale(w[y]["R"]) if w[y]["n"] > 1 else 1.0
+        assert np.isfinite(w[y]["sR"]) and w[y]["sR"] > 0
+    return w
+
+
+def surf(dm, dr):
+    return np.column_stack([dm, dm ** 2, dr, dr ** 2, dm * dr])
+
+
+def jp(entry, par, a0, tS, tO, lS, lO, capS, capO, csk):
+    """probabilities of joining side S and side O (out is the base); same kernel as tt.join_probs."""
+    BT, BO, GA = par.get("BT", SHELL["BT"]), par.get("BO", SHELL["BO"]), SHELL["GAMMA"]
+    uS = a0 + BT * tS - BO * tO - GA * lS + tt.g_term(entry, par, capS, capO, csk)
+    uO = a0 + BT * tO - BO * tS - GA * lO + tt.g_term(entry, par, capO, capS, csk)
+    m = np.maximum(0.0, np.maximum(uS, uO)); eS, eO, e0 = np.exp(uS - m), np.exp(uO - m), np.exp(-m)
+    return eS / (e0 + eS + eO), eO / (e0 + eS + eO)
+
+
+# ---- one replicate ---------------------------------------------------------------------------------------------------------------
+def simulate(world, name, cal, seed, n_wars=None, keep=True, pos_b=None):
+    E = ENTRIES[name]; par = dict(E); jr = E["join"]; R_ = SHELL["ROUNDS"]
+    rng = np.random.default_rng(seed); n_wars = n_wars or SHELL["N_WARS"]
+    years = np.array(sorted(world)); yw = np.array([world[y]["n"] for y in years], float); yw /= yw.sum()
+    V0 = E.get("V0", SHELL["V0"]); phi = E.get("PHI", 0.0); rho = SHELL["RHO"]; zc = {}
+    s1, s2, joins = [], [], []
+    d = dict(opps=0, attacks=0, wars=0, coal=0, joinA=0, joinB=0, coorig=0)
+    while d["wars"] < n_wars:
+        y = int(rng.choice(years, p=yw)); w = world[y]; n = w["n"]
+        if n < 3:
+            continue
+        d["opps"] += 1
+        cs, T, L = w["cs"], w["T"], w["L"]
+        wi = np.sqrt(cs); i = int(rng.choice(n, p=wi / wi.sum()))
+        z = np.zeros(n)
+        if phi > 0:
+            if y not in zc:
+                zc[y] = -rho * w["Rstd"] + np.sqrt(1 - rho ** 2) * rng.standard_normal(n)
+            z = zc[y]
+        # anticipated cascade (months pooled), A = {i}, B = {j}
+        tA = np.repeat(T[:, [i]], n, axis=1); lA = np.repeat(L[:, [i]], n, axis=1)
+        pA, pB = jp(jr, par, cal["A0"], tA, T, lA, L, cs[i], cs[None, :], cs[:, None])
+        mask = np.ones((n, n)); mask[i, :] = 0; np.fill_diagonal(mask, 0)
+        qA = (1 - (1 - pA) ** R_) * mask; qB = (1 - (1 - pB) ** R_) * mask
+        EA, EB = cs @ qA, cs @ qB
+        if E.get("pos"):
+            coal_mode = rng.random() < TARGETS["coal_share"]
+            dm = (w["M"][i] - w["M"]) / S_M; dr = (w["R"][i] - w["R"]) / w["sR"]
+            b = pos_b["coal"] if coal_mode else pos_b["bil"]
+            U = surf(dm, dr) @ b + pos_b["logD"] * L[i] + pos_b["contig"] * w["C"][i] + rng.gumbel(size=n)
+        else:
+            EAu, EBu = (np.zeros(n), np.zeros(n)) if E.get("noant") else (EA, EB)
+            PA = (cs[i] + EAu) / (cs[i] + EAu + cs + EBu); share = cs[i] / (cs[i] + EAu); prize = cs / (cs[i] + cs)
+            U = V0 * PA * share * prize - SHELL["DIST"] * L[i] + phi * z + rng.gumbel(size=n)
+        U[i] = -np.inf; j = int(np.argmax(U))
+        if U[j] <= cal["KAPPA0"] + rng.gumbel():
+            continue
+        d["attacks"] += 1
+        # ---- bargaining: does the target fight? ----
+        if E["bargain"] != "B0":
+            p = (cs[i] + EA[j]) / (cs[i] + EA[j] + cs[j] + EB[j])
+            if E["bargain"] == "B1":
+                lp = np.log(p / (1 - p)) + SHELL["SIG_C"] * rng.standard_normal(); p_hat = 1 / (1 + np.exp(-lp))
+            else:
+                ea = EA[j] * np.exp(SHELL["SIG_J"] * rng.standard_normal()); p_hat = (cs[i] + ea) / (cs[i] + ea + cs[j] + EB[j])
+            if not (p_hat < p - SHELL["MARGIN"]):
+                continue                                  # target concedes: no war, no record
+        # ---- war: month 0 co-origination, then monthly joining ----
+        A, Bs = [i], [j]; part = np.zeros(n, bool); part[[i, j]] = True; coal = False; war_id = d["wars"]
+        for r in range(R_):
+            k = np.where(~part)[0]
+            if len(k) == 0:
+                break
+            capA, capB = cs[A].sum(), cs[Bs].sum()
+            tAk = T[np.ix_(k, A)].mean(1); tBk = T[np.ix_(k, Bs)].mean(1)
+            lAk = L[np.ix_(k, A)].min(1); lBk = L[np.ix_(k, Bs)].min(1)
+            if r == 0:   # co-originators: attacker side only, own intercept
+                pa, _ = jp(jr, par, cal["A0_O"], tAk, tBk, lAk, lBk, capA, capB, cs[k]); ya = rng.random(len(k)) < pa; yb = np.zeros(len(k), bool)
+                if ya.any():
+                    coal = True; d["coorig"] += int(ya.sum())
+            else:
+                pa, pb = jp(jr, par, cal["A0"], tAk, tBk, lAk, lBk, capA, capB, cs[k])
+                u = rng.random(len(k)); ya = u < pa; yb = (~ya) & (u < pa + pb)
+                if keep:
+                    MA, MB = w["M"][A].mean(), w["M"][Bs].mean(); RA, RB = w["R"][A].mean(), w["R"][Bs].mean()
+                    gA_m = (w["M"][k] - MB) / S_M; gA_r = (w["R"][k] - RB) / w["sR"]   # join A: vs side B
+                    gB_m = (w["M"][k] - MA) / S_M; gB_r = (w["R"][k] - RA) / w["sR"]   # join B: vs side A
+                    s2.append(np.column_stack([tAk, tBk, np.full(len(k), capA / (capA + capB)), np.full(len(k), np.log(len(A))),
+                                               np.full(len(k), np.log(len(Bs))), lAk, lBk, gA_m, gA_r, gB_m, gB_r, ya, yb]))
+                d["joinA"] += int(ya.sum()); d["joinB"] += int(yb.sum())
+            A += list(k[ya]); Bs += list(k[yb]); part[k[ya | yb]] = True
+        d["coal"] += int(coal)
+        if keep:
+            s1.append((y, i, j, int(coal)))
+        d["wars"] += 1
+    return s1, (np.vstack(s2) if s2 else None), d
+
+
+# ---- fits --------------------------------------------------------------------------------------------------------------------------
+def clogit_vcov(X, ch, starts, b):
+    gid = np.repeat(np.arange(len(ch)), np.diff(starts)); eta = X @ b
+    mx = np.maximum.reduceat(eta, starts[:-1])[gid]; e = np.exp(eta - mx); pr = e / np.add.reduceat(e, starts[:-1])[gid]
+    xb = np.vstack([np.add.reduceat(X[:, c] * pr, starts[:-1]) for c in range(X.shape[1])]).T[gid]
+    Xc = X - xb; H = (Xc * pr[:, None]).T @ Xc
+    return np.linalg.pinv(H)
+
+
+def fit_stage1(world, s1):
+    blocks, ch, starts = [], [], [0]
+    for (y, i, j, coal) in s1:
+        w = world[y]; cand = np.array([k for k in range(w["n"]) if k != i])
+        dm = (w["M"][i] - w["M"][cand]) / S_M; dr = (w["R"][i] - w["R"][cand]) / w["sR"]
+        S = surf(dm, dr); co = float(coal)
+        blocks.append(np.column_stack([S * (1 - co), S * co, w["L"][i, cand], w["C"][i, cand]]))
+        ch.append(starts[-1] + int(np.where(cand == j)[0][0])); starts.append(starts[-1] + len(cand))
+    X = np.vstack(blocks); ch = np.array(ch); starts = np.array(starts)
+    co = np.array([c for (_, _, _, c) in s1])
+    assert co.sum() >= 5 and (1 - co).sum() >= 5, "too few wars of one mode to fit the contrasts"
+    b = tt.clogit(X, ch, starts); V = clogit_vcov(X, ch, starts, b)
+    return b, V
+
+
+def pt_w(dm, dr):
+    return np.array([dm, dm ** 2, dr, dr ** 2, dm * dr])
+
+
+def stage1_quantities(b, V):
+    out = {}
+    def lin(a):
+        return float(a @ b), float(np.sqrt(max(a @ V @ a, 0)))
+    for nm_, (dm, dr) in {"H2_M": (-1, 0), "H2_R": (0, 1), "H2_D": (-1, 1)}.items():
+        a = np.zeros(len(b)); a[5:10] = pt_w(dm, dr); a[0:5] = -pt_w(dm, dr); out[nm_] = lin(a)
+    A = np.zeros((5, len(b))); A[:, 5:10] = np.eye(5); A[:, 0:5] = -np.eye(5)
+    dd = A @ b; out["W_coal_solo"] = float(dd @ np.linalg.pinv(A @ V @ A.T) @ dd)
+    return out
+
+
+def fit_stage2(rows):
+    tA, tB, shA, nA, nB, lA, lB, gAm, gAr, gBm, gBr, yA, yB = (rows[:, c] for c in range(13))
+    one = np.ones(len(tA))
+    XA = np.column_stack([one, tA, tB, shA, nA, nB, lA, surf(gAm, gAr)])
+    XB = np.column_stack([one, tB, tA, 1 - shA, nA, nB, lB, surf(gBm, gBr)])
+    b = tt.mnl(XA, XB, yA, yB)
+    # observed information for the MNL
+    pA = XA.shape[1]; uA = XA @ b[:pA]; uB = XB @ b[pA:]; m = np.maximum(0, np.maximum(uA, uB)); den = np.exp(-m) + np.exp(uA - m) + np.exp(uB - m)
+    qA = np.exp(uA - m) / den; qB = np.exp(uB - m) / den
+    HAA = (XA * (qA * (1 - qA))[:, None]).T @ XA; HBB = (XB * (qB * (1 - qB))[:, None]).T @ XB; HAB = -(XA * (qA * qB)[:, None]).T @ XB
+    V = np.linalg.pinv(np.block([[HAA, HAB], [HAB.T, HBB]]))
+    out = {}
+    def lin(a):
+        return float(a @ b), float(np.sqrt(max(a @ V @ a, 0)))
+    sA, sB = slice(7, 12), slice(pA + 7, pA + 12)
+    for side, sl in (("A", sA), ("B", sB)):
+        for nm_, (dm, dr) in {"M": (-1, 0), "R": (0, -1), "D": (1, 1)}.items():
+            a = np.zeros(len(b)); a[sl] = pt_w(dm, dr); out[f"H3_{nm_}{side}"] = lin(a)
+    a = np.zeros(len(b)); a[1] = 1; out["H3_TA"] = lin(a)              # A: own tie (tie to side A)
+    a = np.zeros(len(b)); a[pA + 2] = 1; out["H3_TB"] = lin(a)         # B: opposing tie = tie to the attacker side
+    Aw = np.zeros((5, len(b))); Aw[:, sA] = np.eye(5); Aw[:, sB] = -np.eye(5); dd = Aw @ b
+    out["W_A_B"] = float(dd @ np.linalg.pinv(Aw @ V @ Aw.T) @ dd)
+    # realized gaps on the joins (months 1+): share of joins whose opponent is stronger / more embedded
+    gm = np.concatenate([gAm[yA == 1], gBm[yB == 1]]); gr = np.concatenate([gAr[yA == 1], gBr[yB == 1]])
+    out["H3_absM"] = float(np.mean(gm < 0) - 0.5) if len(gm) else np.nan
+    out["H3_absR"] = float(np.mean(gr < 0) - 0.5) if len(gr) else np.nan
+    return out
+
+
+def realized_stage1(world, s1):
+    co = np.array([c for (*_, c) in s1]); dm = np.array([world[y]["M"][i] - world[y]["M"][j] for (y, i, j, _) in s1])
+    dr = np.array([world[y]["R"][i] - world[y]["R"][j] for (y, i, j, _) in s1])
+    return dict(H2_absM=float(np.mean(dm[co == 1] > 0) - np.mean(dm[co == 0] > 0)), H2_absR=float(np.mean(dr[co == 1] > 0) - np.mean(dr[co == 0] > 0)))
+
+
+def run_replicate(world, name, cal, seed, pos_b=None):
+    t0 = time.time()
+    s1, rows, d = simulate(world, name, cal, seed, pos_b=pos_b)
+    b1, V1 = fit_stage1(world, s1)
+    out = dict(entry=name, seed=seed, **cal, **stage1_quantities(b1, V1), **realized_stage1(world, s1), **fit_stage2(rows))
+    out.update(coal_share=d["coal"] / d["wars"], joiners_per_war=(d["joinA"] + d["joinB"]) / d["wars"], war_rate=d["wars"] / d["opps"],
+               concession=1 - d["wars"] / max(d["attacks"], 1), secs=time.time() - t0)
+    return out
+
+
+# ---- calibration of the nuisance intercepts ----------------------------------------------------------------------------------------
+def bisect(f, lo, hi, target, steps, label):
+    flo, fhi = f(lo), f(hi)
+    assert (flo - target) * (fhi - target) < 0, f"{label}: target {target:.4f} not bracketed by [{lo}, {hi}] -> [{flo:.4f}, {fhi:.4f}]"
+    for _ in range(steps):
+        mid = (lo + hi) / 2; fm = f(mid)
+        if (fm - target) * (flo - target) > 0:
+            lo, flo = mid, fm
+        else:
+            hi, fhi = mid, fm
+    return (lo + hi) / 2
+
+
+def calibrate(world, name, seed, n_pilot=150, steps=7, pos_b=None):
+    cal = dict(A0=-6.0, A0_O=-8.0, KAPPA0=2.0)
+    sim = lambda c: simulate(world, name, c, seed, n_wars=n_pilot, keep=False, pos_b=pos_b)[2]
+    for _ in range(2):
+        cal["A0"] = bisect(lambda a: (lambda d: (d["joinA"] + d["joinB"]) / d["wars"])(sim({**cal, "A0": a})), -14.0, 8.0,
+                           TARGETS["joiners_per_war"], steps, "A0")
+        cal["A0_O"] = bisect(lambda a: (lambda d: d["coal"] / d["wars"])(sim({**cal, "A0_O": a})), -14.0, 8.0, TARGETS["coal_share"], steps, "A0_O")
+        cal["KAPPA0"] = bisect(lambda k: -(lambda d: d["wars"] / d["opps"])(sim({**cal, "KAPPA0": k})), -4.0, 12.0, -TARGETS["war_rate"], steps, "KAPPA0")
+    return cal
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--world", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "threshold_tournament", "world"))
+    ap.add_argument("--entry", required=True, choices=list(ENTRIES)); ap.add_argument("--reps", type=int, default=50)
+    ap.add_argument("--seed", type=int, default=123); ap.add_argument("--out", required=True)
+    ap.add_argument("--n_wars", type=int, default=None); ap.add_argument("--pilot", type=int, default=150)
+    ap.add_argument("--pos_coef", default=None, help="json with bil/coal surfaces + logD/contig (POS entry only)")
+    a = ap.parse_args()
+    if a.n_wars:
+        SHELL["N_WARS"] = a.n_wars
+    world = load(a.world)
+    pos_b = None
+    if ENTRIES[a.entry].get("pos"):
+        assert a.pos_coef, "POS needs --pos_coef"
+        pc = json.load(open(a.pos_coef)); pos_b = {k: (np.array(v) if isinstance(v, list) else float(v)) for k, v in pc.items()}
+    cal = calibrate(world, a.entry, a.seed + 1_000_000, n_pilot=a.pilot, pos_b=pos_b)
+    print(f"[{a.entry}] calibrated {cal}", flush=True)
+    res = []
+    for r in range(a.reps):
+        o = run_replicate(world, a.entry, cal, a.seed + r, pos_b=pos_b); res.append(o)
+        print(f"[{a.entry}] rep {r} H2_D {o['H2_D'][0]:.2f} H3_MB {o['H3_MB'][0]:.2f} coal {o['coal_share']:.3f} {o['secs']:.0f}s", flush=True)
+    flat = [{k: (v[0] if isinstance(v, tuple) else v) for k, v in o.items()} | {k + "_se": v[1] for k, v in o.items() if isinstance(v, tuple)} for o in res]
+    pd.DataFrame(flat).to_csv(a.out, index=False)
+    print("BT_DONE", a.out)

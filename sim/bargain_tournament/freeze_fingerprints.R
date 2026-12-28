@@ -57,14 +57,23 @@ FP <- c(FP, list(
   H3_RB = list(label = "Defender-side joiners side with the more embedded side (R-1)", quantity = "S2.B.R.-1", v = pt("B", 0, -1), sign = "negative"),
   H3_DA = list(label = "Most of all where both combine: attacker-side joiners favour a weaker, less embedded opponent (+1,+1)", quantity = "S2.A.MR.1", v = pt("A", 1, 1), sign = "positive"),
   H3_DB = list(label = "Most of all where both combine: defender-side joiners (+1,+1)", quantity = "S2.B.MR.1", v = pt("B", 1, 1), sign = "positive"),
+  H3_MO = list(label = "Co-originators side with the stronger side (M-1)", quantity = "S2.O.M.-1", v = pt("O", -1, 0), sign = "negative"),
+  H3_RO = list(label = "Co-originators side with the more embedded side (R-1)", quantity = "S2.O.R.-1", v = pt("O", 0, -1), sign = "negative"),
+  H3_DO = list(label = "Most of all where both combine: co-originators (+1,+1)", quantity = "S2.O.MR.1", v = pt("O", 1, 1), sign = "positive"),
+  H3_TO = list(label = "Co-originators side with the better-tied side (tie to the attacker)", quantity = "S2.O.tie_to_attacker", v = tie("O", "A"), sign = "positive"),
   H3_TA = list(label = "Attacker-side joiners side with the better-tied side (own tie)", quantity = "S2.A.tie_own", v = tie("A", "A"), sign = "positive"),
   H3_TB = list(label = "Defender-side joiners side with the better-tied side (tie to attacker)", quantity = "S2.B.tie_to_attacker", v = tie("B", "A"), sign = "negative")))
 ## H1, joiners: attacker-side and defender-side surfaces differ (joint Wald on the five A - B surface differences)
-pa <- pre("A"); pb <- pre("B"); tt5 <- c("dM", "dM2", "dR", "dR2", "dMR")
-Amat <- matrix(0, 5, length(b)); for (k in 1:5) { Amat[k, match(paste0(pa, tt5[k]), nm)] <- 1; Amat[k, match(paste0(pb, tt5[k]), nm)] <- -1 }
-stopifnot(all(rowSums(abs(Amat)) == 2)); d5 <- drop(Amat %*% b); W2 <- drop(t(d5) %*% solve(Amat %*% V %*% t(Amat)) %*% d5)
-WALD$H1_A_B <- list(label = "Attacker-side and defender-side joiner surfaces differ (joint Wald, 5 terms)", stat = W2, p = pchisq(W2, 5, lower.tail = FALSE))
-cat(sprintf("H1 A vs B Wald %.2f p %.3g\n", W2, WALD$H1_A_B$p))
+## Dec 28 (PI): pairwise by model -- every within-model pair of role surfaces, incl. co-originators (O): stage 2 A-B, A-O, B-O
+## (O's surface uses the sA_ gaps, i.e. vs side B, as A). Cross-stage (initiator vs joiner) pairs are shape tests in the main pipeline
+## (R/lib/s2_pairwise.R pair_cross, needs the stacked influence functions), not computed here.
+tt5 <- c("dM", "dM2", "dR", "dR2", "dMR")
+s2_surf <- function(al) paste0(al, ":", sub("^.*:", "", pre(al)), tt5)
+pw2 <- function(a1, a2) { n1 <- s2_surf(a1); n2 <- s2_surf(a2); stopifnot(all(c(n1, n2) %in% nm))
+  Amat <- matrix(0, 5, length(b)); for (k in 1:5) { Amat[k, match(n1[k], nm)] <- 1; Amat[k, match(n2[k], nm)] <- -1 }
+  d5 <- drop(Amat %*% b); W <- drop(t(d5) %*% solve(Amat %*% V %*% t(Amat)) %*% d5); list(stat = W, p = pchisq(W, 5, lower.tail = FALSE)) }
+for (pr in list(c("A", "B"), c("A", "O"), c("B", "O"))) { k <- paste0("H1_", pr[1], "_", pr[2]); WALD[[k]] <- c(list(label = sprintf("%s and %s surfaces differ (joint Wald, 5 terms)", pr[1], pr[2])), pw2(pr[1], pr[2]))
+  cat(sprintf("H1 %s vs %s Wald %.2f p %.3g\n", pr[1], pr[2], WALD[[k]]$stat, WALD[[k]]$p)) }
 
 ## ---- descriptive targets: coalition share and the realized-gap pattern ----------------------------------------------------------------
 X <- as.data.table(E1$X); stopifnot(all(c("dM_bil", "dM_coal", "dR_bil", "dR_coal") %in% names(X)))
@@ -85,18 +94,20 @@ FP$H2_absR <- list(label = "Coalitions fight less embedded states than solo init
 stopifnot(!is.null(S$f2_center), !is.null(S$f2_scale)); sd2 <- S$sd
 rawgap <- function(al, g) { Z <- sd2[[paste0("Z", al)]]; col <- sub(paste0("^", al, ":"), "", paste0(pre(al), g)); j <- match(col, S$cols2[[al]])
   stopifnot(!is.na(j), ncol(Z) == length(S$cols2[[al]]), col %in% names(S$f2_center), col %in% names(S$f2_scale)); Z[, j] * S$f2_scale[[col]] + S$f2_center[[col]] }
-jA <- sd2$y2 == 1L; jB <- sd2$y2 == 2L; stopifnot(sum(jA) > 0, sum(jB) > 0)
-gJ_M <- c(rawgap("A", "dM")[jA], rawgap("B", "dM")[jB]); gJ_R <- c(rawgap("A", "dR")[jA], rawgap("B", "dR")[jB])
+jA <- sd2$y2 == 1L; jB <- sd2$y2 == 2L; jO <- sd2$y2 == 3L; stopifnot(sum(jA) > 0, sum(jB) > 0, sum(jO) > 0)
+gJ_M <- c(rawgap("A", "dM")[jA], rawgap("B", "dM")[jB], rawgap("O", "dM")[jO]); gJ_R <- c(rawgap("A", "dR")[jA], rawgap("B", "dR")[jB], rawgap("O", "dR")[jO])
 sh <- function(x) { p <- mean(x); c(est = p - 0.5, se = sqrt(p * (1 - p) / length(x))) }
-FP$H3_absM <- list(label = "Joiners fight stronger states (share of joins with joiner - opponent dM < 0, minus 0.5)", quantity = "REAL.join.share_dM_neg", v = sh(gJ_M < 0), sign = "positive")
-FP$H3_absR <- list(label = "Joiners fight more embedded states (share of joins with dR < 0, minus 0.5)", quantity = "REAL.join.share_dR_neg", v = sh(gJ_R < 0), sign = "positive")
-cat(sprintf("joins %d (A %d, B %d): opponent stronger in %.2f, more embedded in %.2f\n", length(gJ_M), sum(jA), sum(jB), mean(gJ_M < 0), mean(gJ_R < 0)))
+## PI Dec 28: "they fight alongside the stronger and embedded side" -> the opponent is weaker / less embedded than the joiner more often than not
+FP$H3_absM <- list(label = "Joiners fight alongside the stronger side (share of joins with a stronger opponent, minus 0.5)", quantity = "REAL.join.share_dM_neg", v = sh(gJ_M < 0), sign = "negative")
+FP$H3_absR <- list(label = "Joiners fight alongside the more embedded side (share of joins with a more embedded opponent, minus 0.5)", quantity = "REAL.join.share_dR_neg", v = sh(gJ_R < 0), sign = "negative")
+cat(sprintf("joins %d (A %d, B %d, O %d): opponent stronger in %.2f, more embedded in %.2f\n", length(gJ_M), sum(jA), sum(jB), sum(jO), mean(gJ_M < 0), mean(gJ_R < 0)))
 REAL <- list(coal_share = ch[, mean(alt == 2L)], n_war = nrow(ch),
              bil = list(share_target_weaker_abs = ch[alt == 1L, mean(dM > 0)], median_rank_pct = rk[alt == 1L, median(pct_weaker_than_chosen)]),
              coal = list(share_target_weaker_abs = ch[alt == 2L, mean(dM > 0)], median_rank_pct = rk[alt == 2L, median(pct_weaker_than_chosen)]))
 cat(sprintf("wars %d, coalition share %.3f; solo: target weaker in absolute terms %.2f, median share of choice set weaker than chosen %.2f; coalition: %.2f, %.2f\n",
             REAL$n_war, REAL$coal_share, REAL$bil$share_target_weaker_abs, REAL$bil$median_rank_pct, REAL$coal$share_target_weaker_abs, REAL$coal$median_rank_pct))
 
+for (k in names(WALD)) cat(sprintf("%-10s Wald %7.2f p %.3g\n", k, WALD[[k]]$stat, WALD[[k]]$p))
 out <- list(frozen = format(Sys.time(), "%Y-%m-%d %H:%M:%S %Z", tz = "UTC"),
             source = "main frame: staying-out stage 1 (unit weights, rivalry) + monthly stage 2, fatal MIDs, window 1, BOOKraw; bayes/export_rung0.R",
             directions = "docs/main_hypotheses.md (PI, Dec 27 2026)", wald = WALD,
