@@ -1,7 +1,7 @@
 #!/bin/bash
 #SBATCH --job-name=bt_prep
 #SBATCH --account=open
-#SBATCH --partition=basic
+#SBATCH --partition=open
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=1
 #SBATCH --mem=8G

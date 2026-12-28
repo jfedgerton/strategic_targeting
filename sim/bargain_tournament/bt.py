@@ -44,7 +44,7 @@ import tt  # noqa: E402  (load_world, g_term, clogit, mnl)
 # ---- fixed settings (never tuned to the fingerprints) ------------------------------------------------------------------------
 S_M = 3.2682                      # the paper's pooled material gap scale (staying-out log, Dec 27)
 SHELL = dict(N_WARS=539, ROUNDS=12, V0=4.0, DIST=0.5, BT=2.0, BO=2.0, GAMMA=1.0, RHO=0.6, MARGIN=0.10, SIG_C=1.0, SIG_J=1.0)
-TARGETS = dict(joiners_per_war=(121 + 184) / 544, coal_share=61 / 539, war_rate=539 / (539 + 14821))   # main frame, Dec 27 logs
+TARGETS = dict(joiners_per_war=(121 + 184) / 544, coal_share=61 / 539, war_rate=539 / (539 + 14821), coorig_per_war=71 / 544)   # main frame, Dec 27 logs
 ENTRIES = {
     "NULL":   dict(bargain="B0", join="T0", V0=0.0),
     "POS":    dict(bargain="B0", join="T0", pos=True),
@@ -131,7 +131,8 @@ def simulate(world, name, cal, seed, n_wars=None, keep=True, pos_b=None, max_opp
             if E["bargain"] == "B1":
                 lp = np.log(p / (1 - p)) + SHELL["SIG_C"] * rng.standard_normal(); p_hat = 1 / (1 + np.exp(-lp))
             else:
-                ea = EA[j] * np.exp(SHELL["SIG_J"] * rng.standard_normal()); p_hat = (cs[i] + ea) / (cs[i] + ea + cs[j] + EB[j])
+                ea = EA[j] * np.exp(SHELL["SIG_J"] * rng.standard_normal() - SHELL["SIG_J"] ** 2 / 2)   # mean-one noise (audit 4)
+                p_hat = (cs[i] + ea) / (cs[i] + ea + cs[j] + EB[j])
             if not (p_hat < p - SHELL["MARGIN"]):
                 continue                                  # target concedes: no war, no record
         # ---- war: month 0 co-origination, then monthly joining ----
@@ -141,10 +142,14 @@ def simulate(world, name, cal, seed, n_wars=None, keep=True, pos_b=None, max_opp
             if len(k) == 0:
                 break
             capA, capB = cs[A].sum(), cs[Bs].sum()
+            if r == 1:   # audit 5: gaps are to the onset roster (sides after month 0), as the paper's stage 2
+                MA0, MB0, RA0, RB0 = w["M"][A].mean(), w["M"][Bs].mean(), w["R"][A].mean(), w["R"][Bs].mean()
             tAk = T[np.ix_(k, A)].mean(1); tBk = T[np.ix_(k, Bs)].mean(1)
             lAk = L[np.ix_(k, A)].min(1); lBk = L[np.ix_(k, Bs)].min(1)
             if r == 0:   # co-originators: attacker side only, own intercept
-                pa, _ = jp(jr, par, cal["A0_O"], tAk, tBk, lAk, lBk, capA, capB, cs[k]); ya = rng.random(len(k)) < pa; yb = np.zeros(len(k), bool)
+                BT_, BO_ = par.get("BT", SHELL["BT"]), par.get("BO", SHELL["BO"])   # audit 11: month 0 is binary (co-originate or not)
+                uO = cal["A0_O"] + BT_ * tAk - BO_ * tBk - SHELL["GAMMA"] * lAk + tt.g_term(jr, par, capA, capB, cs[k])
+                pa = 1 / (1 + np.exp(-uO)); ya = rng.random(len(k)) < pa; yb = np.zeros(len(k), bool)
                 if ya.any():
                     coal = True; d["coorig"] += int(ya.sum())
                 if keep:
@@ -154,7 +159,7 @@ def simulate(world, name, cal, seed, n_wars=None, keep=True, pos_b=None, max_opp
                 pa, pb = jp(jr, par, cal["A0"], tAk, tBk, lAk, lBk, capA, capB, cs[k])
                 u = rng.random(len(k)); ya = u < pa; yb = (~ya) & (u < pa + pb)
                 if keep:
-                    MA, MB = w["M"][A].mean(), w["M"][Bs].mean(); RA, RB = w["R"][A].mean(), w["R"][Bs].mean()
+                    MA, MB, RA, RB = MA0, MB0, RA0, RB0
                     gA_m = (w["M"][k] - MB) / S_M; gA_r = (w["R"][k] - RB) / w["sR"]   # join A: vs side B
                     gB_m = (w["M"][k] - MA) / S_M; gB_r = (w["R"][k] - RA) / w["sR"]   # join B: vs side A
                     s2.append(np.column_stack([tAk, tBk, np.full(len(k), capA / (capA + capB)), np.full(len(k), np.log(len(A))),
@@ -288,9 +293,16 @@ def run_replicate(world, name, cal, seed, pos_b=None):
 
 
 # ---- calibration of the nuisance intercepts ----------------------------------------------------------------------------------------
-def bisect(f, lo, hi, target, steps, label):
+def bisect(f, lo, hi, target, steps, label, expand=0):
     flo, fhi = f(lo), f(hi)
-    assert (flo - target) * (fhi - target) < 0, f"{label}: target {target:.4f} not bracketed by [{lo}, {hi}] -> [{flo:.4f}, {fhi:.4f}]"
+    for _ in range(expand):   # audit 6: widen the bracket until the target is inside it
+        if (flo - target) * (fhi - target) < 0:
+            break
+        w_ = hi - lo; lo, hi = lo - w_ / 2, hi + w_ / 2; flo, fhi = f(lo), f(hi)
+    if (flo - target) * (fhi - target) >= 0:   # unreachable target (e.g. a war-rate ceiling): take the nearer end and say so
+        best = lo if abs(flo - target) <= abs(fhi - target) else hi
+        print(f"WARNING {label}: target {target:.4f} not reachable in [{lo}, {hi}] -> [{flo:.4f}, {fhi:.4f}]; using {best}", flush=True)
+        return best
     for _ in range(steps):
         mid = (lo + hi) / 2; fm = f(mid)
         if (fm - target) * (flo - target) > 0:
@@ -300,7 +312,7 @@ def bisect(f, lo, hi, target, steps, label):
     return (lo + hi) / 2
 
 
-def calibrate(world, name, seed, n_pilot=400, steps=8, pos_b=None):
+def calibrate(world, name, seed, n_pilot=539, steps=8, pos_b=None):
     cal = dict(A0=-6.0, A0_O=-8.0, KAPPA0=2.0)
     # joining moments on a fixed number of wars (opportunities capped so a rare-war setting cannot run forever);
     # the war rate on a fixed number of opportunities
@@ -310,8 +322,11 @@ def calibrate(world, name, seed, n_pilot=400, steps=8, pos_b=None):
     for _ in range(2):
         cal["A0"] = bisect(lambda a: (lambda d: (d["joinA"] + d["joinB"]) / max(d["wars"], 1))(sim({**cal, "A0": a})), -14.0, 8.0,
                            TARGETS["joiners_per_war"], steps, "A0")
-        cal["A0_O"] = bisect(lambda a: (lambda d: d["coal"] / max(d["wars"], 1))(sim({**cal, "A0_O": a})), -14.0, 8.0, TARGETS["coal_share"], steps, "A0_O")
-        cal["KAPPA0"] = bisect(lambda k: -(lambda d: d["wars"] / d["opps"])(simo({**cal, "KAPPA0": k})), -4.0, 12.0, -TARGETS["war_rate"], steps, "KAPPA0")
+        if pos_b is not None:   # audit 3: POS draws the mode, so A0_O is calibrated to co-originators per war instead
+            cal["A0_O"] = bisect(lambda a: (lambda d: d["coorig"] / max(d["wars"], 1))(sim({**cal, "A0_O": a})), -14.0, 8.0, TARGETS["coorig_per_war"], steps, "A0_O")
+        else:
+            cal["A0_O"] = bisect(lambda a: (lambda d: d["coal"] / max(d["wars"], 1))(sim({**cal, "A0_O": a})), -14.0, 8.0, TARGETS["coal_share"], steps, "A0_O")
+        cal["KAPPA0"] = bisect(lambda k: -(lambda d: d["wars"] / d["opps"])(simo({**cal, "KAPPA0": k})), -4.0, 12.0, -TARGETS["war_rate"], steps, "KAPPA0", expand=4)
     return cal
 
 
@@ -320,7 +335,7 @@ if __name__ == "__main__":
     ap.add_argument("--world", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "threshold_tournament", "world_gz"))
     ap.add_argument("--entry", required=True, choices=list(ENTRIES)); ap.add_argument("--reps", type=int, default=50)
     ap.add_argument("--seed", type=int, default=123); ap.add_argument("--out", required=True)
-    ap.add_argument("--n_wars", type=int, default=None); ap.add_argument("--pilot", type=int, default=400)
+    ap.add_argument("--n_wars", type=int, default=None); ap.add_argument("--pilot", type=int, default=539)
     ap.add_argument("--pos_coef", default=None, help="json with bil/coal surfaces + logD/contig (POS entry only)")
     a = ap.parse_args()
     if a.n_wars:
@@ -332,6 +347,9 @@ if __name__ == "__main__":
         pc = json.load(open(a.pos_coef)); pos_b = {k: (np.array(v) if isinstance(v, list) else float(v)) for k, v in pc.items()}
     cal = calibrate(world, a.entry, a.seed + 1_000_000, n_pilot=a.pilot, pos_b=pos_b)
     print(f"[{a.entry}] calibrated {cal}", flush=True)
+    _, _, dchk, _ = simulate(world, a.entry, cal, a.seed + 2_000_000, n_wars=539, keep=False, pos_b=pos_b)
+    print(f"[{a.entry}] check: coal share {dchk['coal'] / dchk['wars']:.3f} (target {TARGETS['coal_share']:.3f}), joiners/war {(dchk['joinA'] + dchk['joinB']) / dchk['wars']:.3f} "
+          f"({TARGETS['joiners_per_war']:.3f}), war rate {dchk['wars'] / dchk['opps']:.4f} ({TARGETS['war_rate']:.4f}), co-originators/war {dchk['coorig'] / dchk['wars']:.3f}", flush=True)
     res = []
     for r in range(a.reps):
         o = run_replicate(world, a.entry, cal, a.seed + r, pos_b=pos_b); res.append(o)
