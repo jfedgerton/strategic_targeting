@@ -75,7 +75,24 @@ def slicegrid(series, fname):
 
 
 slicegrid([("Coalition − solo", "coal", "solo")], "fig_H1ab_lines.png")
-slicegrid([("Attacker-side", "A", None), ("Defender-side", "B", None), ("Co-originator", "O", None)], "fig_H2ab_lines.png")
+
+
+def slicerow(series, fname):
+    """all roles overlaid in one row of three slices (Dark2 colour + line type + marker per role), legend below."""
+    fig, axes = plt.subplots(1, 3, figsize=(7.2, 2.9), sharey=True, layout="constrained")
+    for c, s in enumerate(["strength", "embed", "diag"]):
+        ax = axes[c]; pth = SL[s]; x = pth[:, 0] if s == "strength" else pth[:, 1]
+        for r, (name, first, second) in enumerate(series):
+            m, e = line(first, second, pth)
+            ax.fill_between(x, m - 1.645 * e, m + 1.645 * e, color=D2[r], alpha=0.15, lw=0)
+            ax.plot(x, m, color=D2[r], ls=LS[r], lw=1.6, marker=MK[r], markevery=20, ms=3.5, label=name)
+        ax.axhline(0, color="#6B6B6B", lw=0.7); ax.set_title(SLAB[s][1]); ax.set_xlabel(SLAB[s][0])
+    axes[0].set_ylabel("Utility of joining vs not\n(log-odds)")
+    fig.legend(*axes[0].get_legend_handles_labels(), loc="outside lower center", ncols=len(series), frameon=False)
+    p = os.path.join(a.out, fname); fig.savefig(p, dpi=300); plt.close(fig); print("wrote", p)
+
+
+slicerow([("Attacker-side", "A", None), ("Defender-side", "B", None), ("Co-originator", "O", None)], "fig_H2ab_lines.png")
 
 # ---- H2c ties ------------------------------------------------------------------------------------------------------------------------
 T = pd.read_csv(os.path.join(a.in_dir, "ties_RUNG2C.csv"))
