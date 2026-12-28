@@ -435,6 +435,7 @@ if __name__ == "__main__":
     ap.add_argument("--theta", type=float, default=None, help="NET: joining threshold (threshold sweep)")
     ap.add_argument("--pi_act", type=float, default=None, help="NET: activation probability of a tie")
     ap.add_argument("--scale", type=float, default=None, help="NETC: logistic scale of support (smaller = more selective)")
+    ap.add_argument("--gd", type=float, default=None, help="THEORY: Tullock decisiveness exponent (sensitivity; PI Dec 28: gentler than 2)")
     a = ap.parse_args()
     if a.theta is not None:
         ENTRIES[a.entry]["THETA"] = a.theta
@@ -442,6 +443,9 @@ if __name__ == "__main__":
         ENTRIES[a.entry]["PI_ACT"] = a.pi_act
     if a.scale is not None:
         ENTRIES[a.entry]["SCALE"] = a.scale
+    if a.gd is not None:
+        assert a.entry == "THEORY", "--gd is for the THEORY entry"
+        ENTRIES[a.entry]["GD"] = a.gd
     if a.n_wars:
         SHELL["N_WARS"] = a.n_wars
     world = load(a.world)
@@ -459,6 +463,8 @@ if __name__ == "__main__":
         o = run_replicate(world, a.entry, cal, a.seed + r, pos_b=pos_b); o["THETA"] = ENTRIES[a.entry].get("THETA"); o["PI_ACT"] = ENTRIES[a.entry].get("PI_ACT"); o["SCALE"] = ENTRIES[a.entry].get("SCALE")
         if a.entry == "NETC":
             o["entry"] = f"NETC_s{ENTRIES[a.entry]['SCALE']:g}"   # one scored row per selectivity level (response curve)
+        if a.entry == "THEORY" and a.gd is not None:
+            o["entry"] = f"THEORY_g{a.gd:g}"; o["GD"] = a.gd
         res.append(o)
         print(f"[{a.entry}] rep {r} H2_D {o['H2_D'][0]:.2f} H3_MB {o['H3_MB'][0]:.2f} coal {o['coal_share']:.3f} {o['secs']:.0f}s", flush=True)
     flat = [{**{k: (v[0] if isinstance(v, tuple) else v) for k, v in o.items()}, **{k + "_se": v[1] for k, v in o.items() if isinstance(v, tuple)}} for o in res]
