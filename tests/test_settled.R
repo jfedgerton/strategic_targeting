@@ -6,7 +6,7 @@ SKIP_MV <- "--skip_mv" %in% commandArgs(trailingOnly = TRUE)   # only while the 
 mv <- readLines("mv_lib.sh"); so <- grep('^SO_MAIN=', mv, value = TRUE)
 if (SKIP_MV) cat("SKIPPED: mv_lib.sh SO_MAIN check (multiverse running; the branch copy is 1n)\n") else chk(length(so) == 1L && grepl(sprintf('"main\\|%s\\|%s\\|', SETTLED$tie, SETTLED$costart_weight), so), "mv_lib.sh SO_MAIN is not the settled tie rule / co-starter weight")
 ## one-at-a-time cells change ONE option from main, so they keep the settled co-starter weight (missed until Dec 28: the staying-out ones were unit)
-if (!SKIP_MV) { oat <- unlist(regmatches(mv, gregexpr("one-at-a-time\\|[^ \"]*", mv))); a1 <- unlist(regmatches(mv, gregexpr("each\\|(1n|unit)\\|[^ \"]*", grep("A_lead1n_one", mv, value = TRUE))))
+if (!SKIP_MV) { oat <- unlist(regmatches(mv, gregexpr("one-at-a-time\\|[^ \"]*", mv))); l1 <- grep("A_lead1n_one", mv, value = TRUE); a1 <- unlist(regmatches(l1, gregexpr("each\\|(1n|unit)\\|[^ \"]*", l1)))
   chk(length(oat) > 0 && all(grepl(sprintf("^one-at-a-time\\|each\\|%s\\|", SETTLED$costart_weight), oat)), "mv_lib.sh: a staying-out one-at-a-time cell does not use the settled co-starter weight")
   chk(length(a1) > 0 && all(grepl(sprintf("^each\\|%s\\|", SETTLED$costart_weight), a1)), "mv_lib.sh: an A_lead1n one-at-a-time cell does not use the settled co-starter weight") }
 ex <- paste(readLines("bayes/export_rung0.R"), collapse = "\n")
