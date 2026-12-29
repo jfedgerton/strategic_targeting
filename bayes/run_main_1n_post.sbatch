@@ -11,7 +11,7 @@
 ## initiator strength, weighted gaps. Figures are redrawn afterwards from these CSVs (bayes/surface_maps/plot_*.py).
 set -euo pipefail
 source roar/env.sh
-Rscript tests/test_settled.R
+Rscript tests/test_settled.R --skip_mv   # mv_lib.sh stays untouched on Roar until the multiverse finishes
 Rscript bayes/surface_maps/export_surfaces.R
 Rscript bayes/realized/realized_tests.R
 Rscript bayes/realized/realized_gaps.R

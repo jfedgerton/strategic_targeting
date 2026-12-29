@@ -10,7 +10,7 @@
 ## Dec 28 2026 (PI): step 2 of 3 -- rung 2c (the Bayes model closest to the DGP) on the 1/n main frame, same settings as run_rung2c_fit.sbatch.
 set -euo pipefail
 source roar/env.sh
-Rscript tests/test_settled.R
+Rscript tests/test_settled.R --skip_mv   # mv_lib.sh stays untouched on Roar until the multiverse finishes
 Rscript bayes/fit_rung2c.R --in=bayes/out_rung2b_fmid --chains=4 --iter=1000 --seed=123 --s1_weights=offset
 Rscript bayes/role_utilities.R --in=bayes/out_rung2b_fmid --draws=bayes/out_rung2b_fmid/rung2c_draws.rds --tag=rung2c_v2
 echo MAIN1N_2C_DONE

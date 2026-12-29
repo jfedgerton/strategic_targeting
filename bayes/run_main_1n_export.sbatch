@@ -12,7 +12,7 @@
 ## The unit-weight folders were renamed *_unit beforehand (kept, not deleted). Submit from the repo root.
 set -euo pipefail
 source roar/env.sh
-Rscript tests/test_settled.R
+Rscript tests/test_settled.R --skip_mv   # mv_lib.sh stays untouched on Roar until the multiverse finishes
 for d in bayes/out_fp_fmid bayes/out_rung2b_fmid; do [ ! -e $d ] || { echo "$d exists: rename the unit-weight version first"; exit 1; }; done
 O=output_full; SPEC='BOOKraw_ptadesta|igo+def+off+pta+dca|pr'
 MV=$O/multiverse_roar; DYF="${DYF:-$MV/stayout/DY.rds}"
