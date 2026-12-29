@@ -3,7 +3,8 @@
 ## Robustness cells may use other values; they must never be labelled "main".
 SETTLED <- list(
   costart_weight = "1n",   # PI Dec 23 2026 (restated Dec 28): each onset co-starter is its own stage-1 decision, weight 1/n -> every coalition = ONE unit
-  target_weight  = "1k",   # PI Dec 24 2026: an initiator with k first-year targets has k decisions, weight 1/k each
+  target_weight  = "1k",
+  nonpart_weight = "full",   # PI Dec 23, clarified Dec 28: non-participant (no-war) state-years at FULL weight -- sampled at none_rate, each weighted 1/none_rate   # PI Dec 24 2026: an initiator with k first-year targets has k decisions, weight 1/k each
   frame          = "lead1n",
   tie            = "each",
   window         = 1L,
