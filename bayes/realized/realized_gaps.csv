@@ -1,0 +1,37 @@
+stage,role,what,n,est,lo,hi,est_sd,lo_sd,hi_sd
+1,Solo,material: realized mean gap,478,0.12715,0.07007,0.18416,0.14573,0.08031,0.21107
+1,Solo,material: available mean gap,478,0.47942,0.42338,0.53272,0.54948,0.48525,0.61057
+1,Solo,material: realized - available,478,-0.35227,-0.41156,-0.29574,-0.40375,-0.47170,-0.33896
+1,Solo,material: realized mean |gap|,478,0.52019,0.48401,0.55703,0.59621,0.55475,0.63843
+1,Solo,material: available mean |gap|,478,0.79541,0.76549,0.82635,0.91165,0.87736,0.94711
+1,Solo,relational: realized mean gap,478,0.04441,-0.03658,0.12413,0.04387,-0.03614,0.12263
+1,Solo,relational: available mean gap,478,-0.04816,-0.11999,0.01776,-0.04758,-0.11853,0.01755
+1,Solo,relational: realized - available,478,0.09257,0.02371,0.16040,0.09145,0.02343,0.15846
+1,Solo,relational: realized mean |gap|,478,0.63568,0.58167,0.69434,0.62798,0.57463,0.68593
+1,Solo,relational: available mean |gap|,478,0.76020,0.72533,0.79643,0.75100,0.71655,0.78679
+1,Coalition,material: realized mean gap,61,0.37559,0.15078,0.61812,0.43047,0.17281,0.70845
+1,Coalition,material: available mean gap,61,0.81099,0.61528,0.96520,0.92951,0.70520,1.10625
+1,Coalition,material: realized - available,61,-0.43541,-0.63139,-0.21945,-0.49904,-0.72366,-0.25152
+1,Coalition,material: realized mean |gap|,61,0.65455,0.50279,0.83036,0.75021,0.57627,0.95171
+1,Coalition,material: available mean |gap|,61,0.97898,0.87484,1.08656,1.12204,1.00269,1.24534
+1,Coalition,relational: realized mean gap,61,0.60312,0.20656,0.93277,0.59581,0.20405,0.92147
+1,Coalition,relational: available mean gap,61,0.36234,0.07344,0.56040,0.35795,0.07255,0.55362
+1,Coalition,relational: realized - available,61,0.24078,-0.01030,0.45779,0.23787,-0.01018,0.45225
+1,Coalition,relational: realized mean |gap|,61,0.88871,0.60939,1.14010,0.87795,0.60201,1.12629
+1,Coalition,relational: available mean |gap|,61,0.78989,0.69647,0.90642,0.78033,0.68804,0.89544
+2,Attacker-side,material: realized mean gap,121,0.09253,-0.04981,0.23859,0.10605,-0.05709,0.27345
+2,Attacker-side,material: realized mean |gap|,121,0.48885,0.40967,0.59747,0.56029,0.46954,0.68479
+2,Attacker-side,relational: realized mean gap,121,0.33940,0.06409,0.58416,0.33529,0.06331,0.57709
+2,Attacker-side,relational: realized mean |gap|,121,0.70179,0.55229,0.85936,0.69330,0.54560,0.84896
+2,Defender-side,material: realized mean gap,184,0.10894,-0.07253,0.33131,0.12486,-0.08313,0.37972
+2,Defender-side,material: realized mean |gap|,184,0.57270,0.49330,0.67610,0.65639,0.56539,0.77491
+2,Defender-side,relational: realized mean gap,184,0.46559,0.11627,0.91533,0.45996,0.11487,0.90425
+2,Defender-side,relational: realized mean |gap|,184,0.89273,0.61788,1.22306,0.88192,0.61040,1.20825
+2,Co-originator,material: realized mean gap,71,0.11349,-0.06603,0.33837,0.13008,-0.07568,0.38782
+2,Co-originator,material: realized mean |gap|,71,0.48801,0.36771,0.67377,0.55933,0.42145,0.77224
+2,Co-originator,relational: realized mean gap,71,0.47246,0.08707,0.88497,0.46674,0.08602,0.87425
+2,Co-originator,relational: realized mean |gap|,71,0.69995,0.40818,1.04580,0.69148,0.40324,1.03314
+2,A and B pooled,material: realized mean gap,256,0.04668,-0.09716,0.20597,0.05350,-0.11136,0.23607
+2,A and B pooled,material: available mean gap,256,0.07086,-0.08946,0.24453,0.08121,-0.10254,0.28027
+2,A and B pooled,relational: realized mean gap,256,0.38152,0.15265,0.65854,0.37690,0.15080,0.65057
+2,A and B pooled,relational: available mean gap,256,0.34123,0.11266,0.59190,0.33710,0.11129,0.58473

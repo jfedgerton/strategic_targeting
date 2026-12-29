@@ -33,7 +33,7 @@ Calibration (Dec 28): FC and A0 by alternating bisection at CENTRAL (SUB 0 and 1
 Sweep: Latin hypercube over RHO U(0, 0.9), GD U(1, 3), S U(1/30, 1) with C fixed at 0.1 (only S/C matters); each draw with SUB 0 and 1.
 Coalition mechanisms (--mech, Dec 28; one at a time, each recalibrated): base = formation cost FC C eff_i (scales with i's
 strength); a = leading takes capacity, cost FC C mean(eff) exp(-(Mz_i + Rstd_i)/2); b = partners share war costs (i pays share sh
-of cA) and i keeps the whole prize, base formation cost; c = fixed prize S mean(cap), base formation cost.
+of cA) and i keeps the whole prize, base formation cost; c = fixed prize S mean(cap), base formation cost; ac = a and c together.
 Audit fixes (Dec 28, v2): demand clipped to [P pi, P pi + 2 cB] (was [0, pi]); every strength term in eff units (prize stays raw
 capability) and no second relational boost in joining; joiners' tie alignment reported against the share of potential joiners more
 tied to that side; joining has its own random stream (war-side output identical across KAPPA); FC and A0 calibrated once each;
@@ -114,7 +114,7 @@ def run_draw(par, sub, seed, keep_rows=False, kappa=None, fc=None, a0=None):
         EA = Cm - W * eff[None, :]; EB = Cm.T - W * eff[:, None]   # drop k = j (EA) and k = i (EB)
         EA = np.maximum(EA, 0); EB = np.maximum(EB, 0)
         capi, capj = cap[:, None], cap[None, :]; effi, effj = eff[:, None], eff[None, :]
-        if MECH == "c":   # (c) fixed prize: the issue is worth the same whoever holds it (mean capability of the round)
+        if MECH in ("c", "ac"):   # (c) fixed prize: the issue is worth the same whoever holds it (mean capability of the round)
             pi = np.full((n, n), par["S"] * cap.mean())
         else:
             pi = par["S"] * np.broadcast_to(capj, (n, n))
@@ -128,7 +128,7 @@ def run_draw(par, sub, seed, keep_rows=False, kappa=None, fc=None, a0=None):
         else:
             EUc0, dc, pWc = eu_fearon(Pc, pi, cA, par["C"] * (effi + EA))   # i's spoils and costs: share sh of the coalition's
             EUc = sh * EUc0
-            if MECH == "a":   # (a) leading takes capacity: coordination is cheaper for strong and well-tied initiators
+            if MECH in ("a", "ac"):   # (a) leading takes capacity: coordination is cheaper for strong and well-tied initiators
                 Mz = (M - M.mean()) / M.std()
                 EUc = EUc - fc * par["C"] * eff.mean() * np.exp(-(Mz + Rstd) / 2)[:, None]
             else:
@@ -225,7 +225,7 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--draws", type=int, default=2000); ap.add_argument("--seed", type=int, default=123)
     ap.add_argument("--out", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "out"))
-    ap.add_argument("--mech", default="base", choices=["base", "a", "b", "c"])
+    ap.add_argument("--mech", default="base", choices=["base", "a", "b", "c", "ac"])
     ap.add_argument("--kappa", type=float, default=FIX["KAPPA"], help="spoils dilution: 1 proportional (bt.jp_th), 0 fixed prize per joiner")
     ap.add_argument("--keep", type=int, default=100, help="draws whose war rows are kept for the estimator check")
     a = ap.parse_args(); os.makedirs(a.out, exist_ok=True)
