@@ -10,7 +10,7 @@
 ## Dec 28 2026 (PI): step 3 of 3 -- everything downstream of the 1/n main frame: surface exports, realized-choice tests and gaps,
 ## initiator strength, weighted gaps. Figures are redrawn afterwards from these CSVs (bayes/surface_maps/plot_*.py).
 set -euo pipefail
-source roar/env.sh
+source roar/env.sh; module load gcc/13.4.0   # Stan needs this compiler; the system g++ failed to link in job 59213701
 Rscript tests/test_settled.R --skip_mv   # mv_lib.sh stays untouched on Roar until the multiverse finishes
 Rscript bayes/surface_maps/export_surfaces.R
 Rscript bayes/realized/realized_tests.R

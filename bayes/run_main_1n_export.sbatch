@@ -11,7 +11,7 @@
 ## Main staying-out export + fit (bayes/out_fp_fmid), fingerprint refreeze, copy as the rung-2b/2c input (bayes/out_rung2b_fmid).
 ## The unit-weight folders were renamed *_unit beforehand (kept, not deleted). Submit from the repo root.
 set -euo pipefail
-source roar/env.sh
+source roar/env.sh; module load gcc/13.4.0   # Stan needs this compiler; the system g++ failed to link in job 59213701
 Rscript tests/test_settled.R --skip_mv   # mv_lib.sh stays untouched on Roar until the multiverse finishes
 for d in bayes/out_fp_fmid bayes/out_rung2b_fmid; do [ ! -e $d ] || { echo "$d exists: rename the unit-weight version first"; exit 1; }; done
 O=output_full; SPEC='BOOKraw_ptadesta|igo+def+off+pta+dca|pr'
