@@ -3,8 +3,7 @@
 ## targets per mode with the log(J/K) offset). Base model = the export's own fit (surface + dyadic controls + initiator terms, weights wt).
 ##   Check 1: add each surface term x the initiator's capability (Mi, centred at the war-decision median), by mode. Contrasts coal - solo are then
 ##            read at the SAME initiator capability: the median solo initiator, the median coalition initiator, and the median war decision.
-##   Check 2: the base model on major-power initiators only, and on minor-power initiators only.
-##   Check 3: support, the share of each mode's candidate targets that are stronger than the initiator.
+##   Check 2: support, the share of each mode's candidate targets that are stronger than the initiator.
 ## SEs: three-way clustered (initiator, dispute, target), as the main fit. Tests one-sided in the predicted direction (contrast > 0), as settled.
 suppressPackageStartupMessages({ library(data.table); library(survival) })
 source("config/settled.R")
@@ -45,6 +44,7 @@ BASE <- c(e$SURF, e$ZC, e$INIT)
 F0 <- fitx(X, BASE); stopifnot(max(abs(coef(F0$m)[names(e$b_sampled)] - e$b_sampled)) < 1e-6)
 R0 <- contr(coef(F0$m), F0$V)[, model := "Base (main 1/n)"]
 
+## Dec 29 2026 (PI): no major/minor-power split.
 ## ---- check 1: surface x initiator capability ---------------------------------------------------------------------------------------------
 X <- merge(X, ST[, .(sid, Mic = Mi - mid)], by = "sid", sort = FALSE)
 for (g in c("bil", "coal")) for (v in SURFN) X[, paste0(v, "_", g, "_xMi") := get(paste0(v, "_", g)) * Mic]
@@ -58,21 +58,13 @@ R1 <- rbind(contr(b1, F1$V, at = mS)[, model := sprintf("Same capability: median
 SL <- rbindlist(lapply(c("bil", "coal"), function(g) rbindlist(lapply(SURFN, function(v) { nm <- paste0(v, "_", g, "_xMi")
   data.table(mode = g, term = v, est = b1[nm], se = sqrt(F1$V[nm, nm])) }))))
 
-## ---- check 2: major-power and minor-power initiators separately ----------------------------------------------------------------------------
-X <- merge(X, ST[, .(sid, maj)], by = "sid", sort = FALSE)
-noMaj <- setdiff(BASE, grep("^maj_i_", BASE, value = TRUE))      # constant within each subsample
-R2 <- rbindlist(lapply(c(1L, 0L), function(mj) { d <- X[maj == mj]
-  nw <- ST[maj == mj, .(solo = sum(mode == 1L), coal = sum(mode == 2L))]
-  F2 <- fitx(d, noMaj); lab <- sprintf("%s initiators only (wars: %d solo, %d coalition)%s", if (mj == 1L) "Major-power" else "Minor-power", nw$solo, nw$coal, if (F2$warn) " [fit warning]" else "")
-  contr(coef(F2$m), F2$V)[, model := lab] }))
-
-## ---- check 3: support ------------------------------------------------------------------------------------------------------------------------
+## ---- check 2: support ------------------------------------------------------------------------------------------------------------------------
 SUP <- rbind(X[alt == 1L, .(mode = "solo", share_stronger = mean(dM_bil < 0), share_1sd_stronger = mean(dM_bil <= -1), rows = .N)],
              X[alt == 2L, .(mode = "coalition", share_stronger = mean(dM_coal < 0), share_1sd_stronger = mean(dM_coal <= -1), rows = .N)],
              X[alt == 1L & sid %in% ST[mode == 2L, sid], .(mode = "solo rows of coalition initiators", share_stronger = mean(dM_bil < 0), share_1sd_stronger = mean(dM_bil <= -1), rows = .N)],
              X[alt == 2L & sid %in% ST[mode == 2L, sid], .(mode = "coalition rows of coalition initiators", share_stronger = mean(dM_coal < 0), share_1sd_stronger = mean(dM_coal <= -1), rows = .N)])
 
-OUT <- rbind(R0, R1, R2)[, .(model, point, est = round(est, 3), se = round(se, 3), z = round(z, 2), p_one = signif(p_one, 3))]
+OUT <- rbind(R0, R1)[, .(model, point, est = round(est, 3), se = round(se, 3), z = round(z, 2), p_one = signif(p_one, 3))]
 dir.create("bayes/realized/out", showWarnings = FALSE)
 fwrite(OUT, "bayes/realized/out/power_checks_contrasts.csv"); fwrite(SL, "bayes/realized/out/power_checks_slopes.csv"); fwrite(SUP, "bayes/realized/out/power_checks_support.csv")
 options(width = 200); print(OUT[point %in% c("stronger", "less_emb", "diag")], row.names = FALSE); cat("\n"); print(SUP, row.names = FALSE); cat("\n")
