@@ -35,6 +35,9 @@ Coalition mechanisms (--mech, Dec 28; one at a time, each recalibrated): base = 
 strength); a = leading takes capacity, cost FC C mean(eff) exp(-(Mz_i + Rstd_i)/2); b = partners share war costs (i pays share sh
 of cA) and i keeps the whole prize, base formation cost; c = fixed prize S mean(cap), base formation cost; ac = a and c together; d = alliance obligation (partners via ties,
 no spoils sharing, i keeps the prize and its own cost, capacity coordination cost as in a).
+Information (--info 1, Dec 28): targets see share q_j = logistic(Rstd_j + 1) of an attacking coalition's partners; the leader's
+demand assumes full visibility, so the target's refusal rule uses its own lower win chance. Choices are unchanged; only which
+disputes become wars changes (a pure selection experiment with common random numbers).
 Audit fixes (Dec 28, v2): demand clipped to [P pi, P pi + 2 cB] (was [0, pi]); every strength term in eff units (prize stays raw
 capability) and no second relational boost in joining; joiners' tie alignment reported against the share of potential joiners more
 tied to that side; joining has its own random stream (war-side output identical across KAPPA); FC and A0 calibrated once each;
@@ -56,7 +59,9 @@ import bt  # noqa: E402  (tul, jp_th)
 
 C_FIX = 0.10
 THETA_P = 1.0   # prize scaling: pi = S cap_j^THETA_P mean(cap)^(1 - THETA_P); 1 = base, 0 = fixed prize (mech c)
-FC_FIXED = None  # if set, FC is held at this value (not calibrated); only A0 is calibrated
+FC_FIXED = None
+INFO = 0         # 1: targets see only part of an attacking coalition's partners, q_j = logistic(Rstd_j + 1) (my pick); the leader
+                 # demands as if the target saw all of it, so a poorly linked target overrates its chances and refuses more often  # if set, FC is held at this value (not calibrated); only A0 is calibrated
 MECH = "base"   # coalition mechanism (PI Dec 28: try each separately): base | a | b | c; see the module docstring
 FIX = dict(N=30, ROUNDS=20, LAM=0.5, CL=0.1, V0=4.0, KAPPA=0.5)
 # calibrated nuisance settings (calibrate() below; at the sweep's central setting, own seed): coalition formation cost FC
@@ -156,7 +161,11 @@ def run_draw(par, sub, seed, keep_rows=False, kappa=None, fc=None, a0=None):
             m = off[i]
             setv = (dM[i, m].mean(), dR[i, m].mean(), (dM[i, m] > 0).mean(), (dR[i, m] > 0).mean(), ((dM[i, m] < 0) & (dR[i, m] > 0)).mean())
             cset.append((coal,) + setv)
-            if not cBt < d_ - P_ * pi[i, j]:
+            P_T = P_
+            if INFO and coal:   # target's perceived win chance uses only the share of partners it can see
+                qv = 1 / (1 + np.exp(-(Rstd[j] + 1)))
+                P_T = float(bt.tul(eff[i] + qv * EA[i, j], eff[j] + EB[i, j], gd))
+            if not cBt < d_ - P_T * pi[i, j]:
                 continue                                           # target concedes: no war
             # co-originators (coalition only), then joiners
             k_all = np.setdiff1d(np.arange(n), [i, j])
@@ -239,10 +248,11 @@ if __name__ == "__main__":
     ap.add_argument("--mech", default="base", choices=["base", "a", "b", "c", "ac", "d"])
     ap.add_argument("--theta", type=float, default=1.0, help="prize scaling with target strength (1 base, 0 fixed)")
     ap.add_argument("--fc", type=float, default=None, help="hold the formation cost at this value (no FC calibration)")
+    ap.add_argument("--info", type=int, default=0, help="1: targets underestimate coalitions by their embeddedness")
     ap.add_argument("--kappa", type=float, default=FIX["KAPPA"], help="spoils dilution: 1 proportional (bt.jp_th), 0 fixed prize per joiner")
     ap.add_argument("--keep", type=int, default=100, help="draws whose war rows are kept for the estimator check")
     a = ap.parse_args(); os.makedirs(a.out, exist_ok=True)
-    FIX["KAPPA"] = a.kappa; MECH = a.mech; THETA_P = a.theta; FC_FIXED = a.fc
+    FIX["KAPPA"] = a.kappa; MECH = a.mech; THETA_P = a.theta; FC_FIXED = a.fc; INFO = a.info
     CAL["FC"], CAL["A0"] = calibrate(a.seed)            # recalibrated for each KAPPA (joiner payoffs change with it)
     rng = np.random.default_rng(a.seed); grid = lhs(a.draws, rng); grid.insert(0, "draw", np.arange(a.draws))
     grid.to_csv(f"{a.out}/fearon_grid.csv", index=False)
@@ -251,7 +261,7 @@ if __name__ == "__main__":
         for sub in (0, 1):
             try:
                 wv, jv, cs = run_draw(g, sub, a.seed + int(g.draw))
-                s = summarise(wv, jv, cs); s.update(draw=int(g.draw), SUB=sub, KAPPA=a.kappa, MECH=a.mech, THETA_P=a.theta, FC=CAL["FC"], A0=CAL["A0"], status="ok")
+                s = summarise(wv, jv, cs); s.update(draw=int(g.draw), SUB=sub, KAPPA=a.kappa, MECH=a.mech, THETA_P=a.theta, INFO=a.info, FC=CAL["FC"], A0=CAL["A0"], status="ok")
                 if g.draw < a.keep and len(wv):
                     keep.append(wv.assign(draw=int(g.draw), SUB=sub))
             except Exception as e:  # record failures, keep going
@@ -263,6 +273,8 @@ if __name__ == "__main__":
     tag = f"_v2_k{a.kappa:g}" if a.mech == "base" else f"_v2_mech{a.mech}"
     if a.theta != 1.0 or a.fc is not None:
         tag += f"_th{a.theta:g}" + ("" if a.fc is None else f"_fc{a.fc:g}")
+    if a.info:
+        tag += "_info"
     res.to_csv(f"{a.out}/fearon_sweep{tag}.csv", index=False)
     if keep:
         pd.concat(keep).to_csv(f"{a.out}/fearon_wars_kept{tag}.csv", index=False)
