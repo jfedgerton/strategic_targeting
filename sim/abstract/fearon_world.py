@@ -38,6 +38,9 @@ no spoils sharing, i keeps the prize and its own cost, capacity coordination cos
 Information (--info 1, Dec 28): targets see share q_j = logistic(Rstd_j + 1) of an attacking coalition's partners; the leader's
 demand assumes full visibility, so the target's refusal rule uses its own lower win chance. Choices are unchanged; only which
 disputes become wars changes (a pure selection experiment with common random numbers).
+Member-level stage-1 gaps (Dec 28, PI: match the main frame): m1_ = lead1n, every onset member of the attacking side (the
+initiator and its co-originating partners) is a decision with its own gap to the target, weight 1/n; ms_ = leadseq, plus later
+attacker-side entrants weighted 1/(E + m). Solo wars: one member, weight 1. Sums are pooled across runs and divided by the weight sum.
 Audit fixes (Dec 28, v2): demand clipped to [P pi, P pi + 2 cB] (was [0, pi]); every strength term in eff units (prize stays raw
 capability) and no second relational boost in joining; joiners' tie alignment reported against the share of potential joiners more
 tied to that side; joining has its own random stream (war-side output identical across KAPPA); FC and A0 calibrated once each;
@@ -172,6 +175,14 @@ def run_draw(par, sub, seed, keep_rows=False, kappa=None, fc=None, a0=None):
             A, B = [i], [j]
             if coal:
                 qk = W[k_all, i] * (1 - W[k_all, j]); co = k_all[rng.random(len(k_all)) < qk]; A += list(co)
+            def mem(ks):   # each member's own gap to the target and its own choice-set means
+                out = []
+                for kk in ks:
+                    mk = off[kk]
+                    out.append((dM[kk, j], dR[kk, j], dM[kk, mk].mean(), dR[kk, mk].mean(), (dM[kk, mk] > 0).mean(), (dR[kk, mk] > 0).mean(),
+                                ((dM[kk, mk] < 0) & (dR[kk, mk] > 0)).mean()))
+                return np.array(out)
+            onset = list(A); MO = mem(onset); n_on = len(onset)
             k = np.setdiff1d(k_all, A)
             tA = W[np.ix_(k, A)].mean(1); tB = W[np.ix_(k, B)].mean(1); lA = L[np.ix_(k, A)].min(1); lB = L[np.ix_(k, B)].min(1)
             capA, capB = eff[A].sum(), eff[B].sum()
@@ -184,7 +195,18 @@ def run_draw(par, sub, seed, keep_rows=False, kappa=None, fc=None, a0=None):
                 if a_ or b_:
                     s_strong = (capA > capB) if a_ else (capB > capA); s_tied = (ta > tb) if a_ else (tb > ta)
                     joins.append((int(a_), int(s_strong), int(s_tied), baseA if a_ else baseB, float(capA > capB) if a_ else float(capB > capA)))
-            wars.append(dict(t=t, i=i, j=j, coal=int(coal), dM=dM[i, j], dR=dR[i, j], P=P_, pW=pWc[i, j] if coal else pWs[i, j],
+            # lead1n: onset members 1/n each; leadseq: plus later attacker-side entrants, 1/(E + m) with E = n_on and m entering together
+            late = list(k[ya]); ML = mem(late) if late else np.zeros((0, 7))
+            wl = np.full(n_on, 1 / n_on); ws = np.concatenate([wl, np.full(len(late), 1 / (n_on + len(late))) if late else np.zeros(0)])
+            MS = np.vstack([MO, ML]) if late else MO
+            def agg(Mx, wx, pre):
+                g_dM, g_dR = Mx[:, 0], Mx[:, 1]
+                return {f"{pre}w": wx.sum(), f"{pre}dM": (wx * g_dM).sum(), f"{pre}dR": (wx * g_dR).sum(),
+                        f"{pre}weaker": (wx * (g_dM > 0)).sum(), f"{pre}lessemb": (wx * (g_dR > 0)).sum(), f"{pre}diag": (wx * ((g_dM < 0) & (g_dR > 0))).sum(),
+                        f"{pre}set_dM": (wx * Mx[:, 2]).sum(), f"{pre}set_dR": (wx * Mx[:, 3]).sum(), f"{pre}set_weaker": (wx * Mx[:, 4]).sum(),
+                        f"{pre}set_lessemb": (wx * Mx[:, 5]).sum(), f"{pre}set_diag": (wx * Mx[:, 6]).sum()}
+            memrow = {**agg(MO, wl, "m1_"), **agg(MS, ws, "ms_"), "n_onset": n_on, "n_late": len(late)}
+            wars.append(dict(**memrow, t=t, i=i, j=j, coal=int(coal), dM=dM[i, j], dR=dR[i, j], P=P_, pW=pWc[i, j] if coal else pWs[i, j],
                              n_co=len(A) - 1, n_A=int(ya.sum()), n_B=int(yb.sum()),
                              set_dM=setv[0], set_dR=setv[1], set_weaker=setv[2], set_lessemb=setv[3], set_diag=setv[4]))
     return pd.DataFrame(wars), pd.DataFrame(joins, columns=["A", "strong", "tied", "tied_base", "strong_base"]), \
@@ -205,6 +227,11 @@ def summarise(wv, jv, cs):
             out[f"{lab}_sum_{v}"] = g[v].sum(); out[f"{lab}_sum_set_{v}"] = g["set_" + v].sum()
             out[f"{lab}_{v}"] = g[v].mean() if len(g) else np.nan
             out[f"{lab}_xs_{v}"] = (g[v] - g["set_" + v]).mean() if len(g) else np.nan
+    for lab, g in (("solo", wv[wv.coal == 0]), ("coal", wv[wv.coal == 1])):
+        for pre in ("m1_", "ms_"):
+            for v in ("w", "dM", "dR", "weaker", "lessemb", "diag", "set_dM", "set_dR", "set_weaker", "set_lessemb", "set_diag"):
+                out[f"{lab}_{pre}sum_{v}"] = g[pre + v].sum()
+    out["coal_n_onset_mean"] = wv[wv.coal == 1].n_onset.mean() if (wv.coal == 1).any() else np.nan
     if len(jv):
         for lab, g in (("A", jv[jv.A == 1]), ("B", jv[jv.A == 0])):
             out[f"n_join{lab}"] = len(g)
