@@ -1,6 +1,6 @@
 ## sim/bargain_tournament/freeze_fingerprints.R -- freeze the bargaining-ABM tournament's targets from the paper's CURRENT main frame
 ## (PI-approved plan "Failed-bargain ABM tournament against the paper's frozen fingerprints", Dec 27 2026).
-## Main frame: staying-out stage 1 (unit co-starter weights, rivalry on) + monthly stage 2, fatal MIDs, window 1, BOOKraw main measure.
+## Main frame: staying-out stage 1 (co-starter weights 1/n, config/settled.R; rivalry on) + monthly stage 2, fatal MIDs, window 1, BOOKraw main measure.
 ## Inputs (made by bayes/export_rung0.R, Dec 27 evening version, which also saves the stage-2 fit's b and V):
 ##   <in>/s1/s1_stayout_f45.csv   stage-1 contrasts with three-way clustered SEs (R/s1_stayout.R)
 ##   <in>/s1_export.rds           stage-1 sampled design (chosen rows, gaps) for the realized-gap pattern
@@ -12,7 +12,10 @@ suppressPackageStartupMessages({ library(data.table) }); HAS_JSON <- requireName
 args <- commandArgs(trailingOnly = TRUE)
 opt <- function(name, default = NULL) { a <- grep(paste0("^--", name, "="), args, value = TRUE); if (length(a)) sub(paste0("^--", name, "="), "", a) else default }
 IN <- opt("in"); OUT <- opt("out"); stopifnot(!is.null(IN), !is.null(OUT))
-F45 <- fread(file.path(IN, "s1", "s1_stayout_f45.csv")); E1 <- readRDS(file.path(IN, "s1_export.rds")); S <- readRDS(file.path(IN, "rung0_standata.rds"))
+source("config/settled.R")
+F45 <- fread(file.path(IN, "s1", "s1_stayout_f45.csv")); E1 <- readRDS(file.path(IN, "s1_export.rds"))
+stopifnot(identical(E1$opts$costart_weight, SETTLED$costart_weight))   # fingerprints only from the settled main frame
+local({ x <- as.data.table(E1$X)[grepl("^e", sid) & chosen == 1L & alt > 0L]; check_main_weights(x$wt, x$clus, "fingerprints source") }); S <- readRDS(file.path(IN, "rung0_standata.rds"))
 stopifnot(!is.null(S$f2_b), !is.null(S$f2_V), all(c("alt", "axis", "gap", "est", "se") %in% names(F45)))
 cat("f45 columns:", paste(names(F45), collapse = " "), "\n")
 
@@ -109,7 +112,7 @@ cat(sprintf("wars %d, coalition share %.3f; solo: target weaker in absolute term
 
 for (k in names(WALD)) cat(sprintf("%-10s Wald %7.2f p %.3g\n", k, WALD[[k]]$stat, WALD[[k]]$p))
 out <- list(frozen = format(Sys.time(), "%Y-%m-%d %H:%M:%S %Z", tz = "UTC"),
-            source = "main frame: staying-out stage 1 (unit weights, rivalry) + monthly stage 2, fatal MIDs, window 1, BOOKraw; bayes/export_rung0.R",
+            source = "main frame: staying-out stage 1 (co-starter weights 1/n, rivalry) + monthly stage 2, fatal MIDs, window 1, BOOKraw; bayes/export_rung0.R",
             directions = "docs/main_hypotheses.md (PI, Dec 27 2026)", wald = WALD,
             fingerprints = lapply(FP, function(f) list(label = f$label, quantity = f$quantity, observed = unname(round(f$v, 6)), sign = f$sign)),
             realized = REAL)

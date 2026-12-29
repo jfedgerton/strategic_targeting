@@ -29,9 +29,9 @@ lead1n_args() { local CF=$1 t_ w_ d_ c_ g_ v_ k_ A; [ "$CF" = none ] && { echo "
   A="$A --costart_weight=$w_ --controls=$c_ --gaps=$g_ --rivalry=$v_"; [ "$d_" = none ] || A="$A --drop_disp=$d_"; echo "$A"; }
 cfg_dump() { local M=$1 CF=$2 W=$3 SM=$4 k_; [ "$CF" = none ] && { model_dump $M $W $SM; return; }; k_=${CF##*|}; [ "$k_" = lowest ] && model_dump A_lead1n_tl $W $SM || model_dump $M $W $SM; }
 ## staying-out configurations
-SO_MAIN="main|each|unit|none|full|0.25|raw|1|all"
+SO_MAIN="main|each|1n|none|full|0.25|raw|1|all"   # co-starter weights 1/n: settled (config/settled.R, docs/SETTLED_DECISIONS.md; PI Dec 23, restated Dec 28)
 so_named() { local c="" t_ w_; for t_ in each lowest strongest weakest central isolated $(for s_ in ${MV_TIE_SEEDS:-}; do printf "rand:%s " $s_; done); do
-    for w_ in 1n unit; do [ "$t_|$w_" = "each|unit" ] || c="$c decision|$t_|$w_|none|full|0.25|raw|1|all"; done; done
+    for w_ in 1n unit; do [ "$t_|$w_" = "each|1n" ] || c="$c decision|$t_|$w_|none|full|0.25|raw|1|all"; done; done
   c="$c decision|each|seq|none|full|0.25|raw|1|all"   # sequential entry weight (A_leadseq frame)
   c="$c one-at-a-time|each|unit|31|full|0.25|raw|1|all one-at-a-time|each|unit|none|none|0.25|raw|1|all one-at-a-time|each|unit|none|full|0.1|raw|1|all one-at-a-time|each|unit|none|full|0.5|raw|1|all"
   c="$c one-at-a-time|each|unit|none|full|0.25|capped|1|all one-at-a-time|each|unit|none|full|0.25|raw|0|all one-at-a-time|each|unit|none|full|0.25|raw|1|lowest"; echo $c; }

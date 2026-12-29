@@ -1,0 +1,17 @@
+## tests/test_settled.R -- fails if any MAIN path drifts from config/settled.R (PI Dec 28 2026: "so I don't have to do this again").
+## Run from the repo root: Rscript tests/test_settled.R. Checks code, not data (data invariants are enforced inside the export scripts).
+source("config/settled.R")
+fail <- character(0); chk <- function(ok, msg) if (!isTRUE(ok)) fail <<- c(fail, msg)
+mv <- readLines("mv_lib.sh"); so <- grep('^SO_MAIN=', mv, value = TRUE)
+chk(length(so) == 1L && grepl(sprintf('"main\\|%s\\|%s\\|', SETTLED$tie, SETTLED$costart_weight), so), "mv_lib.sh SO_MAIN is not the settled tie rule / co-starter weight")
+ex <- paste(readLines("bayes/export_rung0.R"), collapse = "\n")
+chk(grepl('--costart_weight=", SETTLED$costart_weight', ex, fixed = TRUE), "bayes/export_rung0.R does not take the co-starter weight from config/settled.R")
+chk(grepl("check_main_weights(", ex, fixed = TRUE), "bayes/export_rung0.R does not check the main-frame weights")
+ff <- paste(readLines("sim/bargain_tournament/freeze_fingerprints.R"), collapse = "\n")
+chk(grepl("SETTLED$costart_weight", ff, fixed = TRUE), "freeze_fingerprints.R does not check the settled co-starter weight")
+so1 <- readLines("R/s1_stayout.R"); chk(any(grepl('opt\\("costart_weight", "1n"\\)', so1)), "R/s1_stayout.R default co-starter weight is not 1n")
+## no file may call a unit-weight fit "main"
+hits <- system("grep -rIn --include=*.R --include=*.sh --include=*.py --include=*.sbatch -iE 'unit (co-starter )?weights?[^\\n]*main|main[^\\n]*unit (co-starter )?weights?' . | grep -v tests/test_settled.R | grep -v SETTLED_DECISIONS || true", intern = TRUE)
+chk(length(hits) == 0L, paste("a file labels unit co-starter weights as main:", paste(hits, collapse = " | ")))
+if (length(fail)) { cat("SETTLED CHECK FAILED\n", paste("-", fail, collapse = "\n"), "\n"); quit(status = 1) }
+cat("settled decisions: all main paths match config/settled.R\n")

@@ -1,6 +1,6 @@
 ## bayes/export_rung0.R -- real-data inputs for Bayes rung 0 (bayes/rung0.stan), plan doc "Bayes plan", Dec 25 2026.
 ## Writes nothing into R/ or roar/ and changes no pipeline code (the running multiverse fingerprints R/, R/lib/, roar/).
-## Stage 1 = the MAIN staying-out model: R/s1_stayout.R itself is called (unit co-starter weights, the paper's main; --export writes the
+## Stage 1 = the MAIN staying-out model: R/s1_stayout.R itself is called (co-starter weights 1/n, config/settled.R; --export writes the
 ##   sampled design with the McFadden correction and the matching frequentist fit b_sampled, the exact rung-0 comparator).
 ## Stage 2 = the MAIN monthly stage 2, one-way: the same steps as R/s2_monthly_main.R sections 1-3 for the point fit (inputs, tie rule "each",
 ##   rivalry on, raw gaps, s2_monthly_design, stage-1 between-target FE -> theta -> bbar), then s2_monthly_fit (two-way clustered SEs).
@@ -20,16 +20,20 @@ DYF <- opt("dyads"); OUT <- opt("out"); RATE2 <- as.numeric(opt("rate2", "0.05")
 stopifnot(!is.null(BUILD), file.exists(DUMPF), file.exists(EXF), file.exists(POSF), !is.null(SPEC), dir.exists(EDIR), file.exists(DYF), !is.null(OUT), RATE2 > 0, RATE2 <= 1)
 dir.create(OUT, showWarnings = FALSE, recursive = TRUE)
 say <- function(...) { s <- sprintf("[%s] %s", format(Sys.time(), "%H:%M:%S"), sprintf(...)); cat(s, "\n"); cat(s, "\n", file = file.path(OUT, "export_rung0.log"), append = TRUE) }
+source("config/settled.R")   # settled main-spec decisions (PI); stop on any mismatch
+stopifnot(identical(SPEC, SETTLED$spec))
 say("R %s | data.table %s | survival %s | spec %s", getRversion(), packageVersion("data.table"), packageVersion("survival"), SPEC)
 
-## ---- stage 1: the main staying-out fit with --export (unit weights, rivalry on, raw gaps, all controls) -----------------------------------
+## ---- stage 1: the main staying-out fit with --export (co-starter weights 1/n, rivalry on, raw gaps, all controls) -----------------------------------
 S1OUT <- file.path(OUT, "s1"); S1EXP <- file.path(OUT, "s1_export.rds")
 rc <- system2("Rscript", shQuote(c("R/s1_stayout.R", paste0("--dump=", DUMPF), paste0("--positions=", POSF), paste0("--spec=", SPEC), paste0("--build=", BUILD),
-                           paste0("--dyads=", DYF), paste0("--exclude_dump=", EXF), paste0("--out=", S1OUT), "--costart_weight=unit", "--B=0",
+                           paste0("--dyads=", DYF), paste0("--exclude_dump=", EXF), paste0("--out=", S1OUT), paste0("--costart_weight=", SETTLED$costart_weight), "--B=0",
                            paste0("--seed=", SEED), paste0("--export=", S1EXP), paste0("--export_k=", EXK))))   # shQuote: system2 goes through the shell, and the spec holds "|"
 if (rc != 0L || !file.exists(S1EXP)) stop("R/s1_stayout.R failed (exit ", rc, "); see ", file.path(S1OUT, "s1_stayout.log"))
 E1 <- readRDS(S1EXP); X1 <- as.data.table(E1$X)
-stopifnot(identical(E1$opts$costart_weight, "unit"), X1[, sum(chosen), by = sid][, all(V1 == 1L)], X1[, uniqueN(wt), by = sid][, all(V1 == 1L)])
+stopifnot(identical(E1$opts$costart_weight, SETTLED$costart_weight), X1[, sum(chosen), by = sid][, all(V1 == 1L)], X1[, uniqueN(wt), by = sid][, all(V1 == 1L)])
+check_main_weights(X1[chosen == 1L & alt > 0L, wt], X1[chosen == 1L & alt > 0L, clus], "bayes/export_rung0.R stage-1 export")
+say("stage-1 war-decision weights: %s", paste(names(table(round(X1[chosen == 1L & alt > 0L, wt], 3))), table(round(X1[chosen == 1L & alt > 0L, wt], 3)), sep = " x", collapse = ", "))
 setorder(X1, sid, alt, c2); X1[, r := .I]
 COLS1 <- c(E1$SURF, E1$ZC, E1$INIT); stopifnot(all(COLS1 %in% names(X1)), all(COLS1 %in% names(E1$b_sampled)), !anyNA(X1[, ..COLS1]))
 G1 <- X1[, .(g_start = min(r), g_end = max(r), g_ch = r[chosen == 1L], w1 = wt[1]), by = sid]
