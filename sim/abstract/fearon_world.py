@@ -33,7 +33,8 @@ Calibration (Dec 28): FC and A0 by alternating bisection at CENTRAL (SUB 0 and 1
 Sweep: Latin hypercube over RHO U(0, 0.9), GD U(1, 3), S U(1/30, 1) with C fixed at 0.1 (only S/C matters); each draw with SUB 0 and 1.
 Coalition mechanisms (--mech, Dec 28; one at a time, each recalibrated): base = formation cost FC C eff_i (scales with i's
 strength); a = leading takes capacity, cost FC C mean(eff) exp(-(Mz_i + Rstd_i)/2); b = partners share war costs (i pays share sh
-of cA) and i keeps the whole prize, base formation cost; c = fixed prize S mean(cap), base formation cost; ac = a and c together.
+of cA) and i keeps the whole prize, base formation cost; c = fixed prize S mean(cap), base formation cost; ac = a and c together; d = alliance obligation (partners via ties,
+no spoils sharing, i keeps the prize and its own cost, capacity coordination cost as in a).
 Audit fixes (Dec 28, v2): demand clipped to [P pi, P pi + 2 cB] (was [0, pi]); every strength term in eff units (prize stays raw
 capability) and no second relational boost in joining; joiners' tie alignment reported against the share of potential joiners more
 tied to that side; joining has its own random stream (war-side output identical across KAPPA); FC and A0 calibrated once each;
@@ -124,7 +125,12 @@ def run_draw(par, sub, seed, keep_rows=False, kappa=None, fc=None, a0=None):
         Ps = bt.tul(effi, effj + EB, gd); Pc = bt.tul(effi + EA, effj + EB, gd)
         EUs, ds, pWs = eu_fearon(Ps, pi, cA, par["C"] * effi)
         sh = effi / (effi + EA)
-        if MECH == "b":   # (b) partners share the war cost; i keeps the whole prize
+        if MECH == "d":   # (d) alliance obligation: partners come through ties, not for spoils; i keeps the whole prize, bears its
+            # own war cost, and pays a coordination cost that falls with its strength and ties (as in a)
+            EUc0, dc, pWc = eu_fearon(Pc, pi, cA, par["C"] * (effi + EA))
+            Mz = (M - M.mean()) / M.std()
+            EUc = EUc0 - fc * par["C"] * eff.mean() * np.exp(-(Mz + Rstd) / 2)[:, None]
+        elif MECH == "b":   # (b) partners share the war cost; i keeps the whole prize
             EUc0, dc, pWc = eu_fearon(Pc, pi, cA * sh, par["C"] * (effi + EA))
             EUc = EUc0 - fc * par["C"] * effi
         else:
@@ -230,7 +236,7 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--draws", type=int, default=2000); ap.add_argument("--seed", type=int, default=123)
     ap.add_argument("--out", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "out"))
-    ap.add_argument("--mech", default="base", choices=["base", "a", "b", "c", "ac"])
+    ap.add_argument("--mech", default="base", choices=["base", "a", "b", "c", "ac", "d"])
     ap.add_argument("--theta", type=float, default=1.0, help="prize scaling with target strength (1 base, 0 fixed)")
     ap.add_argument("--fc", type=float, default=None, help="hold the formation cost at this value (no FC calibration)")
     ap.add_argument("--kappa", type=float, default=FIX["KAPPA"], help="spoils dilution: 1 proportional (bt.jp_th), 0 fixed prize per joiner")
