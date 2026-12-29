@@ -58,15 +58,27 @@ R1 <- rbind(contr(b1, F1$V, at = mS)[, model := sprintf("Same capability: median
 SL <- rbindlist(lapply(c("bil", "coal"), function(g) rbindlist(lapply(SURFN, function(v) { nm <- paste0(v, "_", g, "_xMi")
   data.table(mode = g, term = v, est = b1[nm], se = sqrt(F1$V[nm, nm])) }))))
 
+## ---- check 3 (PI Dec 29): reach, the initiator's capability x distance and x contiguity (power changes what distance costs) -------------------
+stopifnot(all(c("lcap", "contig") %in% e$ZC))
+X[, `:=`(lcap_xMi = lcap * Mic, contig_xMi = contig * Mic)]                        # 0 on stay-out rows (lcap, contig are 0 there)
+F3 <- fitx(X, c(BASE, "lcap_xMi", "contig_xMi")); b3 <- coef(F3$m)
+RCH <- data.table(term = c("lcap", "lcap_xMi", "contig", "contig_xMi"), est = b3[c("lcap", "lcap_xMi", "contig", "contig_xMi")],
+                  se = sqrt(diag(F3$V)[c("lcap", "lcap_xMi", "contig", "contig_xMi")]))
+R3 <- contr(b3, F3$V)[, model := "Reach: + capability x distance, x contiguity"]
+F4 <- fitx(X, c(BASE, "lcap_xMi", "contig_xMi", INTX)); b4 <- coef(F4$m)
+R4 <- rbind(contr(b4, F4$V, at = mS)[, model := "Reach + surface x capability, at median solo initiator"],
+            contr(b4, F4$V, at = mC)[, model := "Reach + surface x capability, at median coalition initiator"])
+
 ## ---- check 2: support ------------------------------------------------------------------------------------------------------------------------
 SUP <- rbind(X[alt == 1L, .(mode = "solo", share_stronger = mean(dM_bil < 0), share_1sd_stronger = mean(dM_bil <= -1), rows = .N)],
              X[alt == 2L, .(mode = "coalition", share_stronger = mean(dM_coal < 0), share_1sd_stronger = mean(dM_coal <= -1), rows = .N)],
              X[alt == 1L & sid %in% ST[mode == 2L, sid], .(mode = "solo rows of coalition initiators", share_stronger = mean(dM_bil < 0), share_1sd_stronger = mean(dM_bil <= -1), rows = .N)],
              X[alt == 2L & sid %in% ST[mode == 2L, sid], .(mode = "coalition rows of coalition initiators", share_stronger = mean(dM_coal < 0), share_1sd_stronger = mean(dM_coal <= -1), rows = .N)])
 
-OUT <- rbind(R0, R1)[, .(model, point, est = round(est, 3), se = round(se, 3), z = round(z, 2), p_one = signif(p_one, 3))]
+OUT <- rbind(R0, R1, R3, R4)[, .(model, point, est = round(est, 3), se = round(se, 3), z = round(z, 2), p_one = signif(p_one, 3))]
 dir.create("bayes/realized/out", showWarnings = FALSE)
 fwrite(OUT, "bayes/realized/out/power_checks_contrasts.csv"); fwrite(SL, "bayes/realized/out/power_checks_slopes.csv"); fwrite(SUP, "bayes/realized/out/power_checks_support.csv")
 options(width = 200); print(OUT[point %in% c("stronger", "less_emb", "diag")], row.names = FALSE); cat("\n"); print(SUP, row.names = FALSE); cat("\n")
 print(SL[, .(mode, term, est = round(est, 3), se = round(se, 3))], row.names = FALSE)
+print(RCH[, .(term, est = round(est, 3), se = round(se, 3), z = round(est / se, 2))], row.names = FALSE); fwrite(RCH, "bayes/realized/out/power_checks_reach.csv")
 cat("POWER_CHECKS_DONE\n")
