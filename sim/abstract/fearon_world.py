@@ -54,6 +54,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import bt  # noqa: E402  (tul, jp_th)
 
 C_FIX = 0.10
+THETA_P = 1.0   # prize scaling: pi = S cap_j^THETA_P mean(cap)^(1 - THETA_P); 1 = base, 0 = fixed prize (mech c)
+FC_FIXED = None  # if set, FC is held at this value (not calibrated); only A0 is calibrated
 MECH = "base"   # coalition mechanism (PI Dec 28: try each separately): base | a | b | c; see the module docstring
 FIX = dict(N=30, ROUNDS=20, LAM=0.5, CL=0.1, V0=4.0, KAPPA=0.5)
 # calibrated nuisance settings (calibrate() below; at the sweep's central setting, own seed): coalition formation cost FC
@@ -117,7 +119,7 @@ def run_draw(par, sub, seed, keep_rows=False, kappa=None, fc=None, a0=None):
         if MECH in ("c", "ac"):   # (c) fixed prize: the issue is worth the same whoever holds it (mean capability of the round)
             pi = np.full((n, n), par["S"] * cap.mean())
         else:
-            pi = par["S"] * np.broadcast_to(capj, (n, n))
+            pi = par["S"] * np.broadcast_to(capj ** THETA_P * cap.mean() ** (1 - THETA_P), (n, n))
         cA = par["C"] * (effj + EB)   # prize in raw capability; strength terms in eff
         Ps = bt.tul(effi, effj + EB, gd); Pc = bt.tul(effi + EA, effj + EB, gd)
         EUs, ds, pWs = eu_fearon(Ps, pi, cA, par["C"] * effi)
@@ -202,13 +204,16 @@ def calibrate(seed, n_worlds=10, steps=14):
     def stats(fc, a0):
         w = pd.concat([run_draw(pd.Series(CENTRAL), sub, seed + 10 ** 6 + r, fc=fc, a0=a0)[0] for r in range(n_worlds) for sub in (0, 1)])
         return w.coal.mean(), (w.n_A + w.n_B).mean()
+    if FC_FIXED is not None:
+        fc = FC_FIXED
     lo, hi = 0.0, 50.0
-    while stats(hi, 0.0)[0] > TARGETS["coal_share"] and hi < 1e5:   # widen the bracket if coalitions are still too common
+    while FC_FIXED is None and stats(hi, 0.0)[0] > TARGETS["coal_share"] and hi < 1e5:   # widen the bracket if coalitions are still too common
         lo, hi = hi, hi * 4
-    assert stats(lo, 0.0)[0] > TARGETS["coal_share"] > stats(hi, 0.0)[0], f"FC bracket fails (hi {hi})"
-    for _ in range(steps):
-        fc = (lo + hi) / 2; lo, hi = (fc, hi) if stats(fc, 0.0)[0] > TARGETS["coal_share"] else (lo, fc)
-    fc = (lo + hi) / 2
+    if FC_FIXED is None:
+        assert stats(lo, 0.0)[0] > TARGETS["coal_share"] > stats(hi, 0.0)[0], f"FC bracket fails (hi {hi})"
+        for _ in range(steps):
+            fc = (lo + hi) / 2; lo, hi = (fc, hi) if stats(fc, 0.0)[0] > TARGETS["coal_share"] else (lo, fc)
+        fc = (lo + hi) / 2
     lo, hi = -8.0, 4.0
     assert stats(fc, lo)[1] < TARGETS["joiners_per_war"] < stats(fc, hi)[1], "A0 bracket fails"
     for _ in range(steps):
@@ -217,7 +222,7 @@ def calibrate(seed, n_worlds=10, steps=14):
     cs, jw = stats(fc, a0)
     print(f"calibrated FC={fc:.4f} A0={a0:.4f}: coal share {cs:.3f} (target {TARGETS['coal_share']:.3f}), joiners/war {jw:.3f} "
           f"(target {TARGETS['joiners_per_war']:.3f})", flush=True)
-    assert abs(cs - TARGETS["coal_share"]) < 0.03 and abs(jw - TARGETS["joiners_per_war"]) < 0.1, "calibration missed its targets"
+    assert (FC_FIXED is not None or abs(cs - TARGETS["coal_share"]) < 0.03) and abs(jw - TARGETS["joiners_per_war"]) < 0.1, "calibration missed its targets"
     return fc, a0
 
 
@@ -226,10 +231,12 @@ if __name__ == "__main__":
     ap.add_argument("--draws", type=int, default=2000); ap.add_argument("--seed", type=int, default=123)
     ap.add_argument("--out", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "out"))
     ap.add_argument("--mech", default="base", choices=["base", "a", "b", "c", "ac"])
+    ap.add_argument("--theta", type=float, default=1.0, help="prize scaling with target strength (1 base, 0 fixed)")
+    ap.add_argument("--fc", type=float, default=None, help="hold the formation cost at this value (no FC calibration)")
     ap.add_argument("--kappa", type=float, default=FIX["KAPPA"], help="spoils dilution: 1 proportional (bt.jp_th), 0 fixed prize per joiner")
     ap.add_argument("--keep", type=int, default=100, help="draws whose war rows are kept for the estimator check")
     a = ap.parse_args(); os.makedirs(a.out, exist_ok=True)
-    FIX["KAPPA"] = a.kappa; MECH = a.mech
+    FIX["KAPPA"] = a.kappa; MECH = a.mech; THETA_P = a.theta; FC_FIXED = a.fc
     CAL["FC"], CAL["A0"] = calibrate(a.seed)            # recalibrated for each KAPPA (joiner payoffs change with it)
     rng = np.random.default_rng(a.seed); grid = lhs(a.draws, rng); grid.insert(0, "draw", np.arange(a.draws))
     grid.to_csv(f"{a.out}/fearon_grid.csv", index=False)
@@ -238,7 +245,7 @@ if __name__ == "__main__":
         for sub in (0, 1):
             try:
                 wv, jv, cs = run_draw(g, sub, a.seed + int(g.draw))
-                s = summarise(wv, jv, cs); s.update(draw=int(g.draw), SUB=sub, KAPPA=a.kappa, MECH=a.mech, FC=CAL["FC"], A0=CAL["A0"], status="ok")
+                s = summarise(wv, jv, cs); s.update(draw=int(g.draw), SUB=sub, KAPPA=a.kappa, MECH=a.mech, THETA_P=a.theta, FC=CAL["FC"], A0=CAL["A0"], status="ok")
                 if g.draw < a.keep and len(wv):
                     keep.append(wv.assign(draw=int(g.draw), SUB=sub))
             except Exception as e:  # record failures, keep going
@@ -248,6 +255,8 @@ if __name__ == "__main__":
             print(f"draw {int(g.draw)} ({time.time() - t0:.0f}s, fails {fails})", flush=True)
     res = grid.merge(pd.DataFrame(rows), on="draw")
     tag = f"_v2_k{a.kappa:g}" if a.mech == "base" else f"_v2_mech{a.mech}"
+    if a.theta != 1.0 or a.fc is not None:
+        tag += f"_th{a.theta:g}" + ("" if a.fc is None else f"_fc{a.fc:g}")
     res.to_csv(f"{a.out}/fearon_sweep{tag}.csv", index=False)
     if keep:
         pd.concat(keep).to_csv(f"{a.out}/fearon_wars_kept{tag}.csv", index=False)
