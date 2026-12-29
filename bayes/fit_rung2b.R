@@ -30,9 +30,15 @@ stopifnot(!anyNA(sd_$s1_send), !anyNA(sd_$s2_cand), !anyNA(sd_$s2_disp))
 ## audit fix (Dec 27): the sampled no-war strata carried weight 1 / none_rate, which makes the posterior a pseudo-posterior (each such
 ## state-year counted 4 times, intervals too narrow). Exact alternative: outcome-based-sampling offset log(1 / rate) on every attack row of
 ## every stratum (no-war strata were kept with probability rate, war strata always), unit weights. --s1_weights=weights restores the old fit.
-wu <- sort(unique(round(sd_$w1, 8))); stopifnot(length(wu) %in% 1:2, abs(wu[1] - 1) < 1e-8)
-if (S1W == "offset" && length(wu) == 2L) { RATE1 <- 1 / wu[2]; stopifnot(RATE1 > 0, RATE1 < 1)
-  sd_$off1 <- sd_$off1 + ifelse(I$s1_att == 1L, log(1 / RATE1), 0); sd_$w1 <- rep(1, sd_$G1) } else RATE1 <- NA_real_
+## Dec 28 2026 (PI; config/settled.R): war strata KEEP their co-starter weight (1/n, and 1/k for several onset targets); only the sampled
+## no-war strata (weight 1 / rate) are reset to 1, with the outcome-based-sampling offset doing their job, so non-participants count in full
+## without inflating the sample. (Before Dec 28 every stratum was set to 1, which discarded the co-starter weights.)
+wmax <- max(sd_$w1); war_g <- sd_$w1 < wmax - 1e-8
+stopifnot(wmax > 1, all(sd_$w1[war_g] > 0), all(sd_$w1[war_g] <= 1 + 1e-8), all(abs(sd_$w1[!war_g] - wmax) < 1e-8))
+cat(sprintf("stage-1 strata: %d war (weights %s), %d no-war (weight %.2f)\n", sum(war_g),
+            paste(names(table(round(sd_$w1[war_g], 3))), table(round(sd_$w1[war_g], 3)), sep = " x", collapse = ", "), sum(!war_g), wmax))
+if (S1W == "offset") { RATE1 <- 1 / wmax; stopifnot(RATE1 > 0, RATE1 < 1)
+  sd_$off1 <- sd_$off1 + ifelse(I$s1_att == 1L, log(1 / RATE1), 0); sd_$w1[!war_g] <- 1 } else RATE1 <- NA_real_
 ## target state-era: eras as in R/table1_figures.R (1816-1913, 1914-45, 1946-91, 1992-2014); 0 on the stay-out row
 stopifnot(length(I$s1_c2) == sd_$N1, length(I$s1_yr) == sd_$N1, all(I$s1_c2[I$s1_att == 0L] == 0L), all(I$s1_c2[I$s1_att == 1L] > 0L))
 era <- as.character(cut(I$s1_yr, c(1815, 1913, 1945, 1991, 2014), labels = c("1816-1913", "1914-1945", "1946-1991", "1992-2014"))); stopifnot(!anyNA(era))

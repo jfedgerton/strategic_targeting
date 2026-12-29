@@ -11,6 +11,10 @@ chk(grepl("check_main_weights(", ex, fixed = TRUE), "bayes/export_rung0.R does n
 ff <- paste(readLines("sim/bargain_tournament/freeze_fingerprints.R"), collapse = "\n")
 chk(grepl("SETTLED$costart_weight", ff, fixed = TRUE), "freeze_fingerprints.R does not check the settled co-starter weight")
 so1 <- readLines("R/s1_stayout.R"); chk(any(grepl('opt\\("costart_weight", "1n"\\)', so1)), "R/s1_stayout.R default co-starter weight is not 1n")
+## Bayes fits must keep the war strata's co-starter weights (only no-war strata are reset under the sampling offset)
+for (f in Sys.glob("bayes/fit_rung*.R")) { x <- paste(readLines(f), collapse = "\n")
+  chk(!grepl("sd_$w1 <- rep(1", x, fixed = TRUE), paste(f, "resets every stage-1 stratum weight to 1 (drops the 1/n co-starter weights)"))
+  if (grepl("s1_weights", x, fixed = TRUE)) chk(grepl("sd_$w1[!war_g] <- 1", x, fixed = TRUE), paste(f, "does not keep the war-stratum weights")) }
 ## no file may call a unit-weight fit "main"
 hits <- system("grep -rIn --include=*.R --include=*.sh --include=*.py --include=*.sbatch -iE 'unit co-starter weights?.*main|main.*unit co-starter weights?|staying-out stage 1 \\(unit weights' R bayes sim roar config tests mv_lib.sh config.sh 2>/dev/null | grep -v tests/test_settled.R || true", intern = TRUE)
 chk(length(hits) == 0L, paste("a file labels unit co-starter weights as main:", paste(hits, collapse = " | ")))

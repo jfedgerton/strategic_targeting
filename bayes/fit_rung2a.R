@@ -28,9 +28,15 @@ stopifnot(!anyNA(sd_$s1_send), !anyNA(sd_$s2_cand), !anyNA(sd_$s2_disp))
 ## audit fix (Dec 27): the sampled no-war strata carried weight 1 / none_rate, which makes the posterior a pseudo-posterior (each such
 ## state-year counted 4 times, intervals too narrow). Exact alternative: outcome-based-sampling offset log(1 / rate) on every attack row of
 ## every stratum (no-war strata were kept with probability rate, war strata always), unit weights. --s1_weights=weights restores the old fit.
-wu <- sort(unique(round(sd_$w1, 8))); stopifnot(length(wu) %in% 1:2, abs(wu[1] - 1) < 1e-8)
-if (S1W == "offset" && length(wu) == 2L) { RATE1 <- 1 / wu[2]; stopifnot(RATE1 > 0, RATE1 < 1)
-  sd_$off1 <- sd_$off1 + ifelse(I$s1_att == 1L, log(1 / RATE1), 0); sd_$w1 <- rep(1, sd_$G1) } else RATE1 <- NA_real_
+## Dec 28 2026 (PI; config/settled.R): war strata KEEP their co-starter weight (1/n, and 1/k for several onset targets); only the sampled
+## no-war strata (weight 1 / rate) are reset to 1, with the outcome-based-sampling offset doing their job, so non-participants count in full
+## without inflating the sample. (Before Dec 28 every stratum was set to 1, which discarded the co-starter weights.)
+wmax <- max(sd_$w1); war_g <- sd_$w1 < wmax - 1e-8
+stopifnot(wmax > 1, all(sd_$w1[war_g] > 0), all(sd_$w1[war_g] <= 1 + 1e-8), all(abs(sd_$w1[!war_g] - wmax) < 1e-8))
+cat(sprintf("stage-1 strata: %d war (weights %s), %d no-war (weight %.2f)\n", sum(war_g),
+            paste(names(table(round(sd_$w1[war_g], 3))), table(round(sd_$w1[war_g], 3)), sep = " x", collapse = ", "), sum(!war_g), wmax))
+if (S1W == "offset") { RATE1 <- 1 / wmax; stopifnot(RATE1 > 0, RATE1 < 1)
+  sd_$off1 <- sd_$off1 + ifelse(I$s1_att == 1L, log(1 / RATE1), 0); sd_$w1[!war_g] <- 1 } else RATE1 <- NA_real_
 ## each stage-1 stratum has one decider and exactly one stay-out row
 chk <- data.table(g = rep(seq_len(sd_$G1), sd_$g_end - sd_$g_start + 1L), s = sd_$s1_send, att = sd_$s1_att)
 stopifnot(chk[, uniqueN(s), by = g][, all(V1 == 1L)], chk[, sum(att == 0L), by = g][, all(V1 == 1L)])
