@@ -11,7 +11,7 @@ ff <- paste(readLines("sim/bargain_tournament/freeze_fingerprints.R"), collapse 
 chk(grepl("SETTLED$costart_weight", ff, fixed = TRUE), "freeze_fingerprints.R does not check the settled co-starter weight")
 so1 <- readLines("R/s1_stayout.R"); chk(any(grepl('opt\\("costart_weight", "1n"\\)', so1)), "R/s1_stayout.R default co-starter weight is not 1n")
 ## no file may call a unit-weight fit "main"
-hits <- system("grep -rIn --include=*.R --include=*.sh --include=*.py --include=*.sbatch -iE 'unit (co-starter )?weights?.*main|main.*unit (co-starter )?weights?' R bayes sim roar config tests mv_lib.sh config.sh 2>/dev/null | grep -v tests/test_settled.R || true", intern = TRUE)
+hits <- system("grep -rIn --include=*.R --include=*.sh --include=*.py --include=*.sbatch -iE 'unit co-starter weights?.*main|main.*unit co-starter weights?|staying-out stage 1 \\(unit weights' R bayes sim roar config tests mv_lib.sh config.sh 2>/dev/null | grep -v tests/test_settled.R || true", intern = TRUE)
 chk(length(hits) == 0L, paste("a file labels unit co-starter weights as main:", paste(hits, collapse = " | ")))
 if (length(fail)) { cat("SETTLED CHECK FAILED\n", paste("-", fail, collapse = "\n"), "\n"); quit(status = 1) }
 cat("settled decisions: all main paths match config/settled.R\n")

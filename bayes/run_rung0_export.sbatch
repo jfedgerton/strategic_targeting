@@ -7,7 +7,7 @@
 #SBATCH --mem=24G
 #SBATCH --time=06:00:00
 #SBATCH --output=roar_logs/bayes_r0exp_%j.out
-## Rung-0 real-data export (frequentist fits only; no Bayes fit): main staying-out stage 1 (unit weights) and main monthly stage 2 (one-way),
+## Rung-0 real-data export (frequentist fits only; no Bayes fit): main staying-out stage 1 (co-starter weights per config/settled.R) and main monthly stage 2 (one-way),
 ## fatal MIDs, window 1, main measure. Submit from the repo root. DYF: the dyad-year file the Roar setup built (override with DYF=...).
 set -euo pipefail
 source roar/env.sh
