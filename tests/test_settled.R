@@ -2,8 +2,9 @@
 ## Run from the repo root: Rscript tests/test_settled.R. Checks code, not data (data invariants are enforced inside the export scripts).
 source("config/settled.R")
 fail <- character(0); chk <- function(ok, msg) if (!isTRUE(ok)) fail <<- c(fail, msg)
+SKIP_MV <- "--skip_mv" %in% commandArgs(trailingOnly = TRUE)   # only while the Dec 24 multiverse runs on Roar (mv_lib.sh may not change there)
 mv <- readLines("mv_lib.sh"); so <- grep('^SO_MAIN=', mv, value = TRUE)
-chk(length(so) == 1L && grepl(sprintf('"main\\|%s\\|%s\\|', SETTLED$tie, SETTLED$costart_weight), so), "mv_lib.sh SO_MAIN is not the settled tie rule / co-starter weight")
+if (SKIP_MV) cat("SKIPPED: mv_lib.sh SO_MAIN check (multiverse running; the branch copy is 1n)\n") else chk(length(so) == 1L && grepl(sprintf('"main\\|%s\\|%s\\|', SETTLED$tie, SETTLED$costart_weight), so), "mv_lib.sh SO_MAIN is not the settled tie rule / co-starter weight")
 ex <- paste(readLines("bayes/export_rung0.R"), collapse = "\n")
 chk(grepl('--costart_weight=", SETTLED$costart_weight', ex, fixed = TRUE), "bayes/export_rung0.R does not take the co-starter weight from config/settled.R")
 chk(grepl("check_main_weights(", ex, fixed = TRUE), "bayes/export_rung0.R does not check the main-frame weights")
