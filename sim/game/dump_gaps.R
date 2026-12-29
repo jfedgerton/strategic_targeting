@@ -4,11 +4,12 @@
 suppressMessages(library(data.table))
 e <- readRDS("bayes/out_fp_fmid/s1_export.rds"); X <- as.data.table(e$X)
 stopifnot(identical(e$spec, "BOOKraw_ptadesta|igo+def+off+pta+dca|pr"), e$K == 20L)
-B <- X[alt == 1L, .(sid, dM = dM_bil, dR = dR_bil)]; C <- X[alt == 2L, .(sid, dMc = dM_coal, dRc = dR_coal)]
-stopifnot(nrow(B) == nrow(C), identical(B$sid, C$sid), max(abs(B$dM - C$dMc)) < 1e-12, max(abs(B$dR - C$dRc)) < 1e-12)   # same targets, same order in both modes
-war <- X[chosen == 1L & alt %in% 1:2, .(war = 1L), by = sid]; st <- unique(X[, .(sid)])[war, war := i.war, on = "sid"][is.na(war), war := 0L]
+## each mode samples its own 20 candidate targets (sim/game/check_modes.R: 7% share a slot); a target in both modes has identical gaps
+B <- X[alt %in% 1:2, .(sid, c2, mode = alt, dM = fifelse(alt == 1L, dM_bil, dM_coal), dR = fifelse(alt == 1L, dR_bil, dR_coal))]
+both <- merge(B[mode == 1L], B[mode == 2L], by = c("sid", "c2")); stopifnot(nrow(both) > 0, max(abs(both$dM.x - both$dM.y)) < 1e-12, max(abs(both$dR.x - both$dR.y)) < 1e-12)
+war <- X[chosen == 1L & alt %in% 1:2, .(war = alt[1]), by = sid]; st <- unique(X[, .(sid)])[war, war := i.war, on = "sid"][is.na(war), war := 0L]
 B[, s := match(sid, st$sid)]; B <- merge(B, st[, .(sid, war)], by = "sid", sort = FALSE)
-stopifnot(B[, .N, by = s][, all(N == 20L)], !anyNA(B$dM), !anyNA(B$dR))
+stopifnot(B[, .N, by = .(s, mode)][, all(N == 20L)], uniqueN(B$s) == 4232L, !anyNA(B$dM), !anyNA(B$dR))
 dir.create("sim/game/data", showWarnings = FALSE)
-fwrite(B[order(s), .(s, dM = round(dM, 6), dR = round(dR, 6), war)], "sim/game/data/s1_gaps.csv.gz")
-cat(sprintf("strata %d (war %d) | rows %d | dM mean %.3f sd %.3f | dR mean %.3f sd %.3f\n", uniqueN(B$s), st[, sum(war)], nrow(B), mean(B$dM), sd(B$dM), mean(B$dR), sd(B$dR)))
+fwrite(B[order(s, mode), .(s, mode, dM = round(dM, 6), dR = round(dR, 6), war)], "sim/game/data/s1_gaps.csv.gz")   # war: 0 none, 1 solo, 2 coalition (stratum label)
+cat(sprintf("strata %d (war strata %d) | rows %d | dM mean %.3f sd %.3f | dR mean %.3f sd %.3f\n", uniqueN(B$s), st[, sum(war > 0)], nrow(B), mean(B$dM), sd(B$dM), mean(B$dR), sd(B$dR)))
