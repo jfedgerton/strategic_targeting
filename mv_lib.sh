@@ -33,8 +33,8 @@ SO_MAIN="main|each|1n|none|full|0.25|raw|1|all"   # co-starter weights 1/n: sett
 so_named() { local c="" t_ w_; for t_ in each lowest strongest weakest central isolated $(for s_ in ${MV_TIE_SEEDS:-}; do printf "rand:%s " $s_; done); do
     for w_ in 1n unit; do [ "$t_|$w_" = "each|1n" ] || c="$c decision|$t_|$w_|none|full|0.25|raw|1|all"; done; done
   c="$c decision|each|seq|none|full|0.25|raw|1|all"   # sequential entry weight (A_leadseq frame)
-  c="$c one-at-a-time|each|unit|31|full|0.25|raw|1|all one-at-a-time|each|unit|none|none|0.25|raw|1|all one-at-a-time|each|unit|none|full|0.1|raw|1|all one-at-a-time|each|unit|none|full|0.5|raw|1|all"
-  c="$c one-at-a-time|each|unit|none|full|0.25|capped|1|all one-at-a-time|each|unit|none|full|0.25|raw|0|all one-at-a-time|each|unit|none|full|0.25|raw|1|lowest"; echo $c; }
+  c="$c one-at-a-time|each|1n|31|full|0.25|raw|1|all one-at-a-time|each|1n|none|none|0.25|raw|1|all one-at-a-time|each|1n|none|full|0.1|raw|1|all one-at-a-time|each|1n|none|full|0.5|raw|1|all"
+  c="$c one-at-a-time|each|1n|none|full|0.25|capped|1|all one-at-a-time|each|1n|none|full|0.25|raw|0|all one-at-a-time|each|1n|none|full|0.25|raw|1|lowest"; echo $c; }
 so_cn() { local tier t_ w_ d_ c_ r_ g_ v_ k_; IFS='|' read -r tier t_ w_ d_ c_ r_ g_ v_ k_ <<< "$1"; echo "t-${t_/:/}_w-${w_}_d-${d_}_c-${c_}_r${r_}_g-${g_}_v-${v_}_k-${k_}"; }
 so_args() { local tier t_ w_ d_ c_ r_ g_ v_ k_ A; IFS='|' read -r tier t_ w_ d_ c_ r_ g_ v_ k_ <<< "$1"
   A="--tie=${t_%%:*} --costart_weight=${w_/seq/1n} --controls=$c_ --none_rate=$r_ --gaps=$g_ --rivalry=$v_ --seed=123"
