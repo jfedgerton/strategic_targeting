@@ -137,6 +137,12 @@ def one_draw(p, dM, dR, tauA, tauB, rng):
     out.update(s2_conv=conv2, h2a=g[2], h2c=g[3], join_rate=((ea + eb) / den * W).sum() / W.sum())
     return out
 
+_CTX = None
+def _run_one(i):
+    ## each draw gets its own grid-check stream (seed 123 + draw), so results do not depend on the number of processes
+    P, dM, dR, tauA, tauB = _CTX; p = P.iloc[i].to_dict()
+    r = one_draw(p, dM, dR, tauA, tauB, np.random.default_rng(SEED + 1 + i)); r.update(p); r["draw"] = i + 1; return r
+
 def main(repo, outdir, n=None):
     n = n or int(os.environ.get("GAME_DRAWS", "2000"))
     print(f"python {sys.version.split()[0]} | numpy {np.__version__} | pandas {pd.__version__} | scipy {scipy.__version__} | draws {n} | seed {SEED}")
@@ -144,10 +150,15 @@ def main(repo, outdir, n=None):
     print(f"strata {S} | real war strata {np.sum(war > 0)} (solo {np.sum(war == 1)}, coalition {np.sum(war == 2)})")
     rng = np.random.default_rng(SEED)
     tauA = rng.uniform(size=(S, 1, N_J)); tauB = rng.uniform(size=(S, 1, N_J))
-    P = draws(n); rows = []; t0 = time.time()
-    for i in range(n):
-        p = P.iloc[i].to_dict(); r = one_draw(p, dM, dR, tauA, tauB, rng); r.update(p); r["draw"] = i + 1; rows.append(r)
-        if (i + 1) % 100 == 0: print(f"  {i + 1}/{n} draws, {time.time() - t0:.0f}s", flush=True)
+    P = draws(n); t0 = time.time()
+    global _CTX; _CTX = (P, dM, dR, tauA, tauB)
+    import multiprocessing as mp
+    nproc = int(os.environ.get("GAME_PROCS", str(max(1, (os.cpu_count() or 1) - 1))))
+    print(f"processes {nproc}", flush=True)
+    if nproc > 1:
+        with mp.get_context("fork").Pool(nproc) as pool: rows = pool.map(_run_one, range(n), chunksize=4)
+    else: rows = [_run_one(i) for i in range(n)]
+    print(f"  {n} draws, {time.time() - t0:.0f}s", flush=True)
     R = pd.DataFrame(rows)
     assert R["s1_conv"].all() and R["s2_conv"].all(), "a fit did not converge"
     os.makedirs(outdir, exist_ok=True); R.to_csv(os.path.join(outdir, "game_draws.csv"), index=False)
