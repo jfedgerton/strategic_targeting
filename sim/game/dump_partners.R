@@ -19,8 +19,9 @@ ST[, s := match(sid, st$sid)]; setorder(ST, s)
 ST[, `:=`(M0 = PV[.(c1, yr - 1L), M], R0 = PV[.(c1, yr - 1L), R])]; stopifnot(!anyNA(ST$M0))
 ## top five tied states of each initiator at year - 1
 T5 <- E2[ST[, .(s, i = c1, year = yr - 1L)], on = .(i, year), nomatch = 0L][order(s, -w)][, head(.SD, 5L), by = s]
-T5[, rank := seq_len(.N), by = s]; T5[, `:=`(Mp = PV[.(k, year), M], Rp = PV[.(k, year), R])]
-T5 <- merge(T5, ST[, .(s, M0, R0)], by = "s"); T5 <- T5[is.finite(Mp)]; T5[, rank := seq_len(.N), by = s]
+T5[, rank := seq_len(.N), by = s]
+T5 <- merge(T5, PV[, .(k = ccode, year, Mp = M, Rp = R)], by = c("k", "year"), all.x = TRUE)   # explicit join (PV has its own year column)
+T5 <- merge(T5, ST[, .(s, M0, R0)], by = "s"); T5 <- T5[is.finite(Mp)][order(s, -w)]; T5[, rank := seq_len(.N), by = s]
 cat(sprintf("strata %d | with at least one tie %d | median ties kept %d | partner capability missing dropped %d\n",
             nrow(ST), uniqueN(T5$s), as.integer(median(T5[, .N, by = s]$N)), nrow(E2[ST[, .(s, i = c1, year = yr - 1L)], on = .(i, year), nomatch = 0L][order(s, -w)][, head(.SD, 5L), by = s]) - nrow(T5)))
 top <- T5[rank == 1L, .(s, k, rho_log = Mp - M0, w_ip = w, R_gap = Rp - R0)]
@@ -29,7 +30,8 @@ P1[, has_partner := !is.na(k)]; P1[is.na(rho_log), `:=`(rho_log = -20, w_ip = 0,
 ## partner-target ties for the coalition-mode slots, in export row order
 C2 <- X[alt == 2L, .(sid, c2)]; C2[, s := match(sid, st$sid)]; C2[, j := seq_len(.N), by = s]; stopifnot(C2[, .N, by = s][, all(N == 20L)])
 C2 <- merge(C2, P1[, .(s, k, yr)], by = "s"); C2[, year := yr - 1L]
-setkey(E2, i, k, year); C2[, wpt := E2[.(k, c2, year), w, mult = "first"]]; C2[is.na(wpt), wpt := 0]
+C2 <- merge(C2, unique(E2[, .(k = i, c2 = k, year, wpt = w)], by = c("k", "c2", "year")), by = c("k", "c2", "year"), all.x = TRUE)
+C2[is.na(wpt), wpt := 0]; setorder(C2, s, j); stopifnot(nrow(C2) == 4232L * 20L)
 C2[, tau := frank(wpt, ties.method = "average") / .N]; C2[!is.na(k) & k == c2, tau := 1]; C2[is.na(k), tau := 0.5]
 stopifnot(nrow(C2) == 4232L * 20L, C2[, all(tau > 0 & tau <= 1)])
 dir.create("sim/game/data", showWarnings = FALSE)
