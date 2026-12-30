@@ -15,11 +15,18 @@ from scipy.optimize import minimize
 from scipy.stats import qmc
 
 SEED = 123
+RHO = None
 S_M = 3.2682            # strength-gap scale of the frame: log capability gap = dM * S_M (R/s1_stayout.R)
 PASS = 0.80
 MIN_COAL_WARS = 5.0
 N_J = 5
 STEP = int(os.environ.get("ITER_STEP", "1"))
+## Step R1 (Dec 30 2026, Jared approved; one change on v2.1 with beta = 0): the partner is real. Each stratum's partner is the initiator's most
+## strongly tied state in the main network at t-1 (my pick: the closest tie; top 5 kept in the data for later steps). Its capability relative to
+## the initiator, rho = exp(log-capability gap), replaces the drawn rho (no cap: a partner can be stronger), and its real tie to each candidate
+## target, as a percentile in [0, 1], replaces the uniform tau in the defection rule. Inputs: sim/game/data/s1_partner.csv.gz (s, rho_log) and
+## sim/game/data/s1_partner_ties.csv.gz (s, j, tau; coalition-mode slots in s1_gaps order), written on Roar by sim/game/dump_partners.R.
+R1 = os.environ.get("ITER_R1", "0") == "1"
 NX = 401                # demand grid for the coalition optimum (plus the two kinks as extra candidates)
 
 def logistic(x): return 1.0 / (1.0 + np.exp(-x))
@@ -59,7 +66,7 @@ def coal_eu(x, P2, P1c, om, d, q, r, c, cI, k, F, cP=None):
     return np.where(need <= q * G, eu, -np.inf), w
 
 def solve_stage1(p, dM, dR, m, z, tau):
-    c, k, F, de, ka, rho, g = p["c"], p["k"], p["F"], p["delta"], p["kappa"], p["rho"], p["gamma"]
+    c, k, F, de, ka, rho, g = p["c"], p["k"], p["F"], p["delta"], p["kappa"], (RHO if R1 else p["rho"]), p["gamma"]
     L = dM * S_M; s = 1.0 + de * logistic(-dR); B = (s * np.exp(-L)) ** g          # target's effective strength, raised to gamma
     cI = (c * np.exp(-p["xi"] * m))[:, None]                                       # leader's war cost (hard bargaining)
     P1 = 1.0 / (1.0 + B[:, 0])
@@ -88,7 +95,7 @@ def solve_stage1(p, dM, dR, m, z, tau):
         j = e.argmax(-1); EU2[sl] = np.take_along_axis(e, j[..., None], -1)[..., 0]
         X2[sl] = np.take_along_axis(xs, j[..., None], -1)[..., 0]; W2[sl] = np.take_along_axis(w, j[..., None], -1)[..., 0]
     W2 = np.where(np.isfinite(EU2), W2, 0.0)
-    return dict(P1=P1, P2=P2, P1c=P1c, z1=z1, w2=W2, x2=X2, EU1=EU1, EU2=EU2, ok=np.isfinite(EU2), d=d, q=q, om=om, r=r, s=s, L=L, cI=cI, cI1=cI1, cI2=cI2, cP2=cP2)
+    return dict(P1=P1, P2=P2, P1c=P1c, z1=z1, w2=W2, x2=X2, EU1=EU1, EU2=EU2, ok=np.isfinite(EU2), d=d, q=q, om=om, A=A, r=r, s=s, L=L, cI=cI, cI1=cI1, cI2=cI2, cP2=cP2)
 
 def grid_check(p, sol, rng, n=300):
     ## coalition optimum vs a 20,001-point grid on random rows; solo closed form vs a grid
@@ -157,7 +164,8 @@ def one_draw(p, dM, dR, m, z, tau, tauA, tauB, rng):
     g = p["gamma"]; LJ = dM[:, 0, :N_J] * S_M; J = np.exp(-LJ)[:, None, :]
     Bobs = np.exp(-np.concatenate([sol["L"][:, 0], sol["L"][:, 1], sol["L"][:, 1]], 1))[:, :, None]
     B = Bobs * np.concatenate([sol["s"][:, 0], sol["s"][:, 1], sol["s"][:, 1]], 1)[:, :, None]
-    A = np.concatenate([np.ones((S, 20)), np.full((S, 20), 1 + p["rho"]), np.ones((S, 20))], 1)[:, :, None]
+    Ac = (1 + RHO) * np.ones((S, 20)) if R1 else np.full((S, 20), 1 + p["rho"])
+    A = np.concatenate([np.ones((S, 20)), Ac, np.ones((S, 20))], 1)[:, :, None]
     nA = np.concatenate([np.ones((S, 20)), np.full((S, 20), 2.0), np.ones((S, 20))], 1)[:, :, None]
     Wb = np.concatenate([q1, q2 * (1 - sol["d"]), q2 * sol["d"]], 1)[:, :, None] * np.ones((1, 1, N_J))
     PAJ = (A + J) ** g / ((A + J) ** g + B ** g); PBJ = (B + J) ** g / ((B + J) ** g + A ** g)
@@ -182,11 +190,20 @@ def main(dgap, dinit, outdir, n=None):
     print(f"real leaders, mean standardized capability: solo wars {m[war == 1].mean():.2f}, coalition wars {m[war == 2].mean():.2f}")
     rng = np.random.default_rng(SEED)
     tauA = rng.uniform(size=(S, 1, N_J)); tauB = rng.uniform(size=(S, 1, N_J)); tau = rng.uniform(size=(S, 20))
+    if R1:
+        global RHO
+        dd = os.path.dirname(dgap); Pp = pd.read_csv(os.path.join(dd, "s1_partner.csv.gz")).sort_values("s")
+        Pt = pd.read_csv(os.path.join(dd, "s1_partner_ties.csv.gz")).sort_values(["s", "j"])
+        assert len(Pp) == S and (Pp["s"].to_numpy() == np.arange(1, S + 1)).all() and np.isfinite(Pp["rho_log"]).all()
+        assert len(Pt) == S * 20 and Pt["tau"].between(0, 1).all() and (Pt.groupby("s")["j"].apply(lambda v: list(v) == list(range(1, 21)))).all()
+        RHO = np.exp(Pp["rho_log"].to_numpy())[:, None]; tau = Pt["tau"].to_numpy().reshape(S, 20)
+        print(f"R1 real partners: partner / initiator capability median {np.median(RHO):.2f}, share partner stronger {np.mean(RHO > 1):.2f}, "
+              f"q10-q90 {np.quantile(RHO, 0.1):.2f}-{np.quantile(RHO, 0.9):.2f} | partner-target tie percentile mean {tau.mean():.2f}")
     P = draws(n); t0 = time.time()
     global _CTX; _CTX = (P, dM, dR, m, z, tau, tauA, tauB)
     import multiprocessing as mp
     nproc = int(os.environ.get("GAME_PROCS", str(os.cpu_count() or 1))); print(f"processes {nproc}", flush=True)
-    os.makedirs(outdir, exist_ok=True); part = os.path.join(outdir, f"iter{STEP}_draws_partial.csv"); rows = []
+    os.makedirs(outdir, exist_ok=True); part = os.path.join(outdir, f"iter{STEP}{'_R1' if R1 else ''}_draws_partial.csv"); rows = []
     def keep(r):   # results saved as draws finish, so a stop keeps what ran (Dec 29)
         rows.append(r)
         if len(rows) % 100 == 0:
@@ -200,7 +217,7 @@ def main(dgap, dinit, outdir, n=None):
     print(f"  {n} draws, {time.time() - t0:.0f}s", flush=True)
     R = pd.DataFrame(rows)
     assert R["s1_conv"].all() and R["s2_conv"].all(), "a fit did not converge"
-    os.makedirs(outdir, exist_ok=True); R.to_csv(os.path.join(outdir, f"iter{STEP}_draws.csv"), index=False)
+    os.makedirs(outdir, exist_ok=True); R.to_csv(os.path.join(outdir, f"iter{STEP}{'_R1' if R1 else ''}_draws.csv"), index=False)
     coal_ok = (R["coal_wars"] >= MIN_COAL_WARS).to_numpy()
     tests = [("H1a stronger targets", "cs_stronger", 1, True), ("H1a less embedded targets", "cs_less_emb", 1, True),
              ("H1b corner (diagonal)", "cs_diag", 1, True), ("H1b interaction beyond parts", "cs_inter", 1, True),
@@ -213,17 +230,17 @@ def main(dgap, dinit, outdir, n=None):
         hit = hit & np.isfinite(v); hits[col] = hit
         srows.append(dict(hypothesis=lab, quantity=col, share_pass=hit.mean(), passes=hit.mean() >= PASS, draws=len(v),
                           median=np.nanmedian(v), q10=np.nanquantile(v, 0.1), q90=np.nanquantile(v, 0.9)))
-    Sm = pd.DataFrame(srows); Sm.to_csv(os.path.join(outdir, f"iter{STEP}_summary.csv"), index=False)
+    Sm = pd.DataFrame(srows); Sm.to_csv(os.path.join(outdir, f"iter{STEP}{'_R1' if R1 else ''}_summary.csv"), index=False)
     ## where in the parameter space the strength hypotheses hold: pass share by tercile of each new parameter
     reg = []
-    for nm in ["gamma", "thM", "thR", "eta0", "etaT", "om0", "xi", "rho"] + (["beta"] if STEP >= 1 else []):
+    for nm in ["gamma", "thM", "thR", "eta0", "etaT", "om0", "xi"] + ([] if R1 else ["rho"]) + (["beta"] if STEP >= 1 else []):
         b = pd.qcut(R[nm], 3, labels=["low", "mid", "high"])
         for lvl in ["low", "mid", "high"]:
             ix = (b == lvl).to_numpy()
             reg.append(dict(parameter=nm, tercile=lvl, lo=R.loc[ix, nm].min(), hi=R.loc[ix, nm].max(), draws=int(ix.sum()),
                             pass_stronger=hits["cs_stronger"][ix].mean(), pass_diag=hits["cs_diag"][ix].mean(), pass_h1c=hits["h1c_abs"][ix].mean(),
                             pass_less_emb=hits["cs_less_emb"][ix].mean(), pass_solo_peer=hits["solo_peer"][ix].mean()))
-    Rg = pd.DataFrame(reg); Rg.to_csv(os.path.join(outdir, f"iter{STEP}_regions.csv"), index=False)
+    Rg = pd.DataFrame(reg); Rg.to_csv(os.path.join(outdir, f"iter{STEP}{'_R1' if R1 else ''}_regions.csv"), index=False)
     print(f"draws with >= {MIN_COAL_WARS:.0f} expected coalition wars: {coal_ok.sum()} of {n}")
     print(f"max grid error {R['grid_err'].max():.2e} | coalition share of wars: median {R['coal_share'].median():.3f} (real {np.mean(war == 2) / np.mean(war > 0):.3f})")
     print(f"simulated leaders, mean standardized capability: solo wars {R['m_solo_war'].median():.2f}, coalition wars {R['m_coal_war'].median():.2f} (medians over draws)")
