@@ -1,6 +1,6 @@
 ## sim/game/peek_partners.R -- Dec 29 2026: structure of the stage-2 build (main frame, w1, fatal MIDs), to find each coalition attacker's partners
 suppressMessages(library(data.table))
-BD <- "output_init/paper/builds/w1_fmid"; stopifnot(dir.exists(BD)); cat("files:", paste(list.files(BD), collapse = " "), "\n")
+BD <- "output_full/stage2/builds/w1_fmid"; stopifnot(dir.exists(BD)); cat("files:", paste(list.files(BD), collapse = " "), "\n")
 ONE <- as.data.table(readRDS(file.path(BD, "s2_oneshot_w1.rds"))); cat("ONE cols:", paste(names(ONE), collapse = " "), "\n"); print(table(ONE$y, useNA = "ifany"))
 print(head(ONE[y != "none" & y != "out"], 5))
 D <- readRDS(file.path(BD, "s2_disputes.rds")); D <- as.data.table(D); cat("disputes cols:", paste(names(D), collapse = " "), " rows", nrow(D), "\n"); print(head(D, 3))
