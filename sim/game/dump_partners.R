@@ -43,7 +43,7 @@ cat(sprintf("closest partner: capability ratio median %.2f (q10 %.2f, q90 %.2f) 
             median(exp(r$rho_log)), quantile(exp(r$rho_log), 0.1), quantile(exp(r$rho_log), 0.9), mean(r$rho_log > 0), median(r$w_ip), mean(C2$wpt > 0)))
 ## real joiners in the top five? (coalition-war strata: attack-side stage-2 joiners)
 ONE <- as.data.table(readRDS(file.path(BD, "s2_oneshot_w1.rds")))
-W <- X[alt == 2L & chosen == 1L, .(sid, clus)]; W[, s := match(sid, st$sid)]
+W <- X[alt == 2L & chosen == 1L, .(sid, clus = as.integer(clus))]; W[, s := match(sid, st$sid)]
 J <- merge(W, ONE[y == "A", .(clus = dispnum, k = ccode)], by = "clus", allow.cartesian = TRUE)
 J[, in_top5 := paste(s, k) %in% T5[, paste(s, k)]]; J[, is_top1 := paste(s, k) %in% top[, paste(s, k)]]
 cat(sprintf("real attack-side joiners in coalition-war strata: %d | in initiator's top 5 %.2f | closest tie %.2f\n", nrow(J), mean(J$in_top5), mean(J$is_top1)))
