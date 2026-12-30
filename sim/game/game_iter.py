@@ -146,7 +146,12 @@ def one_draw(p, dM, dR, m, z, tau, tauA, tauB, rng):
     for nm, (a, b) in PTS.items(): out[f"cs_{nm}"] = U_at(bc, a, b) - U_at(bs, a, b)
     out["cs_inter"] = -(bc[4] - bs[4])
     w2 = q2.ravel(); L2 = sol["L"][:, 1].ravel(); P2 = sol["P2"].ravel()
-    out["h1c_share"] = (w2 * ((P2 > 0.5) & (L2 < 0))).sum() / w2.sum() if w2.sum() > 0 else np.nan
+    out["h1c_share"] = (w2 * ((P2 > 0.5) & (L2 < 0))).sum() / w2.sum() if w2.sum() > 0 else np.nan   # old H1c rule; diagnostic only (Dec 29)
+    ## H1c as Jared stated it (Dec 29 rescoring): coalitions fight weaker and less embedded states in absolute terms, i.e. the realized
+    ## coalition-war gaps (attacker - target) are positive on both axes. h1c_abs = min of the two means; passes when > 0.
+    tw = max(q2.sum(), 1e-12); out["coal_dM_war"] = (q2 * dM[:, 1]).sum() / tw; out["coal_dR_war"] = (q2 * dR[:, 1]).sum() / tw
+    out["coal_str_share"] = (q2 * (dM[:, 1] < 0)).sum() / tw; out["h1c_abs"] = min(out["coal_dM_war"], out["coal_dR_war"])
+    sw = q1.sum(); out["solo_dM_war"] = (q1 * dM[:, 0]).sum() / sw; out["solo_dR_war"] = (q1 * dR[:, 0]).sum() / sw
     w1 = q1.ravel(); a1 = np.abs(dM[:, 0]).ravel(); out["solo_peer"] = (w1 * a1).sum() / w1.sum() - a1.mean()
     ## stage 2: joiners see the realized war; coalition wars split into partner-stayed (1 - d) and partner-defected (d) branches
     g = p["gamma"]; LJ = dM[:, 0, :N_J] * S_M; J = np.exp(-LJ)[:, None, :]
@@ -199,7 +204,7 @@ def main(dgap, dinit, outdir, n=None):
     coal_ok = (R["coal_wars"] >= MIN_COAL_WARS).to_numpy()
     tests = [("H1a stronger targets", "cs_stronger", 1, True), ("H1a less embedded targets", "cs_less_emb", 1, True),
              ("H1b corner (diagonal)", "cs_diag", 1, True), ("H1b interaction beyond parts", "cs_inter", 1, True),
-             ("H1c relative weakness (share > 0.5)", "h1c_share", 0.5, True), ("Solo near peers", "solo_peer", -1, False),
+             ("H1c weaker and less embedded, absolute", "h1c_abs", 1, True), ("Solo near peers", "solo_peer", -1, False),
              ("H2a stronger side", "h2a", 1, False), ("H2c better-tied side", "h2c", 1, False)]
     srows = []; hits = {}
     for lab, col, sgn, needs_coal in tests:
@@ -216,12 +221,16 @@ def main(dgap, dinit, outdir, n=None):
         for lvl in ["low", "mid", "high"]:
             ix = (b == lvl).to_numpy()
             reg.append(dict(parameter=nm, tercile=lvl, lo=R.loc[ix, nm].min(), hi=R.loc[ix, nm].max(), draws=int(ix.sum()),
-                            pass_stronger=hits["cs_stronger"][ix].mean(), pass_diag=hits["cs_diag"][ix].mean(), pass_h1c=hits["h1c_share"][ix].mean(),
+                            pass_stronger=hits["cs_stronger"][ix].mean(), pass_diag=hits["cs_diag"][ix].mean(), pass_h1c=hits["h1c_abs"][ix].mean(),
                             pass_less_emb=hits["cs_less_emb"][ix].mean(), pass_solo_peer=hits["solo_peer"][ix].mean()))
     Rg = pd.DataFrame(reg); Rg.to_csv(os.path.join(outdir, f"iter{STEP}_regions.csv"), index=False)
     print(f"draws with >= {MIN_COAL_WARS:.0f} expected coalition wars: {coal_ok.sum()} of {n}")
     print(f"max grid error {R['grid_err'].max():.2e} | coalition share of wars: median {R['coal_share'].median():.3f} (real {np.mean(war == 2) / np.mean(war > 0):.3f})")
     print(f"simulated leaders, mean standardized capability: solo wars {R['m_solo_war'].median():.2f}, coalition wars {R['m_coal_war'].median():.2f} (medians over draws)")
+    ## real values, main 1/n frame (Roar export, 1/n weights, Dec 29): coalition wars dM +0.412, dR +0.483, share target stronger 0.372;
+    ## solo wars dM +0.141, dR +0.055, share target stronger 0.429
+    print("realized gaps in war (median over draws vs real): coalition dM %.2f (+0.41) dR %.2f (+0.48) share stronger %.2f (0.37) | solo dM %.2f (+0.14) dR %.2f (+0.06)"
+          % tuple(R[c].median() for c in ["coal_dM_war", "coal_dR_war", "coal_str_share", "solo_dM_war", "solo_dR_war"]))
     print(Sm.to_string(index=False, float_format=lambda x: f"{x:.3f}"))
     print(Rg.to_string(index=False, float_format=lambda x: f"{x:.2f}"))
     return R, Sm, Rg
