@@ -68,6 +68,12 @@ def solve_stage1(p, dM, dR, m, z, tau):
         xs = np.concatenate([np.broadcast_to(u, P2[sl].shape + (NX,)), P2[sl][..., None], P1c[sl][..., None]], -1)
         e, w = coal_eu(xs, P2[sl][..., None], P1c[sl][..., None], om[sl][..., None], d[sl][..., None], q[sl][..., None],
                        r[sl][..., None], c, cI[sl][..., None], k, F)
+        j = e.argmax(-1); xb = np.take_along_axis(xs, j[..., None], -1)[..., 0]
+        ## local refinement (Dec 29, after the first full run stopped on a 0.0036 grid miss): 81 points within one coarse step of the best
+        xr = np.clip(xb[..., None] + np.linspace(-1.0 / (NX - 1), 1.0 / (NX - 1), 81), 0.0, 1.0)
+        er, wr = coal_eu(xr, P2[sl][..., None], P1c[sl][..., None], om[sl][..., None], d[sl][..., None], q[sl][..., None],
+                         r[sl][..., None], c, cI[sl][..., None], k, F)
+        xs = np.concatenate([xs, xr], -1); e = np.concatenate([e, er], -1); w = np.concatenate([w, wr], -1)
         j = e.argmax(-1); EU2[sl] = np.take_along_axis(e, j[..., None], -1)[..., 0]
         X2[sl] = np.take_along_axis(xs, j[..., None], -1)[..., 0]; W2[sl] = np.take_along_axis(w, j[..., None], -1)[..., 0]
     W2 = np.where(np.isfinite(EU2), W2, 0.0)
@@ -84,7 +90,7 @@ def grid_check(p, sol, rng, n=300):
     v = e.max(1); ee = sol["EU2"][i, j]; both = np.isfinite(v) & np.isfinite(ee)
     assert (np.isfinite(v) == np.isfinite(ee)).mean() > 0.99, "coalition feasibility disagrees with the fine grid"
     e2 = np.max(v[both] - ee[both]) if both.any() else 0.0                          # how much the fine grid beats the coarse optimum
-    assert e1 < 1e-4 and e2 < 2e-3, (e1, e2)
+    assert e1 < 1e-4 and e2 < 5e-4, (e1, e2)
     return max(e1, e2)
 
 def feats(dM, dR): return np.stack([dM, dM ** 2, dR, dR ** 2, dM * dR], -1)
@@ -164,9 +170,17 @@ def main(dgap, dinit, outdir, n=None):
     global _CTX; _CTX = (P, dM, dR, m, z, tau, tauA, tauB)
     import multiprocessing as mp
     nproc = int(os.environ.get("GAME_PROCS", str(os.cpu_count() or 1))); print(f"processes {nproc}", flush=True)
+    os.makedirs(outdir, exist_ok=True); part = os.path.join(outdir, "game21_draws_partial.csv"); rows = []
+    def keep(r):   # results saved as draws finish, so a stop keeps what ran (Dec 29)
+        rows.append(r)
+        if len(rows) % 100 == 0:
+            pd.DataFrame(rows).to_csv(part, index=False); print(f"  {len(rows)}/{n} draws, {time.time() - t0:.0f}s", flush=True)
     if nproc > 1:
-        with mp.get_context("fork").Pool(nproc) as pool: rows = pool.map(_run_one, range(n), chunksize=2)
-    else: rows = [_run_one(i) for i in range(n)]
+        with mp.get_context("fork").Pool(nproc) as pool:
+            for r in pool.imap_unordered(_run_one, range(n), chunksize=2): keep(r)
+    else:
+        for i in range(n): keep(_run_one(i))
+    rows = sorted(rows, key=lambda r: r["draw"])
     print(f"  {n} draws, {time.time() - t0:.0f}s", flush=True)
     R = pd.DataFrame(rows)
     assert R["s1_conv"].all() and R["s2_conv"].all(), "a fit did not converge"
