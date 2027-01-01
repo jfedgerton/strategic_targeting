@@ -10,7 +10,7 @@ opt <- function(name, default = NULL) { a <- grep(paste0("^--", name, "="), args
 BUILD <- opt("build"); POSF <- opt("positions"); SPEC <- opt("spec"); EDIR <- opt("edges_dir"); OUT <- opt("out")
 stopifnot(!is.null(BUILD), !is.null(POSF), !is.null(SPEC), !is.null(EDIR), !is.null(OUT))
 dir.create(OUT, showWarnings = FALSE, recursive = TRUE); set.seed(123)
-B <- s2_base(BUILD)
+B <- s2_base(BUILD); W_REF <- B$window   # the library's monthly fitter reads W_REF (as every R/ script sets it)
 pz <- readRDS(POSF); key <- as.data.table(pz$key); stopifnot(SPEC %in% colnames(pz$R)); R <- pz$R[, SPEC]
 SAME_M <- !is.null(B$meta$poscol) && identical(B$meta$poscol, SPEC); stopifnot(SAME_M)   # the main measure is the build's own measure
 E <- s2_spec_edges("core", SPEC, EDIR); X <- s2_prepare(B, key, R, E)
