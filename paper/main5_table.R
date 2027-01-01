@@ -52,7 +52,13 @@ if (have[["c3"]]) { d <- DIRS$c3
 bayes <- function(d, tag) { cm <- fread(file.path(d, sprintf("%s_compare.csv", tag)))
   dr <- as.data.frame(readRDS(file.path(d, sprintf("%s_draws.rds", tag))))
   stopifnot(all(cm$variable %in% names(dr)))
-  co <- cm[, .(key = term, est = mean, se = sd, p_pos = vapply(variable, function(v) mean(dr[[v]] > 0), 0))]
+  ## stage-2 Bayes coefficients are on fit_mnl's scaled parameterization (bayes/export_rung0.R): b_scaled = b * pscale, pscale = se_scaled / se.
+  ## Back to the original scale (the scale of columns 2 and 3); the sign and P(> 0) are unchanged. Stage-1 terms are not scaled.
+  r2 <- as.data.table(readRDS(file.path(d, "rung0_standata.rds"))$ref2); stopifnot(all(c("term", "se", "se_scaled") %in% names(r2)), all(r2$se > 0))
+  ps <- setNames(r2$se_scaled / r2$se, r2$term)
+  co <- cm[, .(key = term, stage, est = mean, se = sd, p_pos = vapply(variable, function(v) mean(dr[[v]] > 0), 0))]
+  stopifnot(all(co[stage == "S2", key] %in% names(ps)))
+  co[stage == "S2", `:=`(est = est / ps[key], se = se / ps[key])]; co[, stage := NULL]
   ct <- fread(file.path(d, sprintf("%s_contrasts.csv", tag)))[contrast == "coal-solo"]
   ct[, key := fcase(point == "M-1", "C:M-1", point == "R+1", "C:R+1", point == "R-1", "C:R-1", point == "diag", "C:diag", default = NA_character_)]
   ct <- ct[!is.na(key), .(key, est = mean, se = (`q97.5` - `q2.5`) / 3.92, p_pos = p_gt0)]
