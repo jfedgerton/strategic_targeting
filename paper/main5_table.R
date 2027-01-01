@@ -32,11 +32,11 @@ if (!all(have)) { msg <- paste("missing inputs for", paste(COLS[!have], collapse
 ppos_z <- function(est, se) pnorm(est / se)
 L <- list()
 if (have[["c1"]]) { d <- DIRS$c1
-  cf <- fread(file.path(d, "s1_stayout_coef.csv"))[, .(key = term, est, se)]
+  cf <- fread(file.path(d, "s1_stayout_coef.csv")); stopifnot("se_disp" %in% names(cf)); cf <- cf[, .(key = term, est, se = se_disp)]   # PI 2027-01-01: dispute-clustered SEs (the most conservative of the three stored)
   f5 <- fread(file.path(d, "s1_stayout_f45.csv"))[alt == "coal-bil"]
   f5[, key := fcase(axis == "M" & gap == -1, "C:M-1", axis == "R" & gap == 1, "C:R+1", axis == "R" & gap == -1, "C:R-1",
                     axis == "MR" & gap == 1, "C:diag", axis == "int_neg", "C:int", default = NA_character_)]
-  f5 <- f5[!is.na(key), .(key, est, se)]; stopifnot(nrow(f5) == 5L, !anyDuplicated(f5$key))
+  stopifnot("se_disp" %in% names(f5)); f5 <- f5[!is.na(key), .(key, est, se = se_disp)]; stopifnot(nrow(f5) == 5L, !anyDuplicated(f5$key))
   L$c1 <- rbind(cf, f5)[, p_pos := ppos_z(est, se)] }
 if (have[["c2"]]) L$c2 <- fread(file.path(DIRS$c2, "s2_alone_coef.csv"))[, .(key = term, est, se)][, p_pos := ppos_z(est, se)]
 if (have[["c3"]]) { d <- DIRS$c3
@@ -179,7 +179,7 @@ for (a in names(JK)) { r2 <- c(r2, subp(JN[[a]], 6),
   row2("$\\Delta M \\times \\Delta R$ (H2b)", lapply(KS, getc, key = paste0(JK[[a]][["s"]], "dMR"))),
   row2("Ties to own side (H2c)", lapply(KS, getc, key = JK[[a]][["own"]])), row2("Ties to opposing side (H2c)", lapply(KS, getc, key = JK[[a]][["opp"]]))) }
 bot2 <- sprintf("Attack decisions (coalition) & %s & & \\multicolumn{3}{c}{same} \\\\", if (is.na(n1[1])) "" else sprintf("%d (%d)", n1[1], n1[2]))
-wrap(paste("The hypothesis quantities across five models.", SPEC_NOTE, "(1) Staying-out conditional logit, three-way clustered SEs. (2) Monthly joining model without the target trait, two-way clustered SEs. (3) Two-stage model (stage 1 between targets, target fixed effects give $\\theta$ for stage 2) with a dispute Bayesian bootstrap. (4) and (5) Bayesian joint models."),
+wrap(paste("The hypothesis quantities across five models.", SPEC_NOTE, "(1) Staying-out conditional logit, dispute-clustered SEs. (2) Monthly joining model without the target trait, two-way clustered SEs. (3) Two-stage model (stage 1 between targets, target fixed effects give $\\theta$ for stage 2) with a dispute Bayesian bootstrap. (4) and (5) Bayesian joint models."),
      "tab:robust5", "lccccc", h2, c(r1, r2), bot2, "tab_robust5.tex")
 
 ## Appendix: every coefficient, five models, stage and block panels -------------------------------------------------------------------
